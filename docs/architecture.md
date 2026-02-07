@@ -48,12 +48,12 @@ The scanner is implemented as a **Chainlink CRE workflow**, acting as the automa
 
 ---
 
-### 2) Oracle Compliance Registry (Smart Contract)
+### 2) Oracle Registry (Smart Contract)
 
-**Role:** On-chain signaling and minimal state registry.
+**Role:** On-chain signaling and per-oracle report registry.
 
 * Receives reports from a trusted scanner / reporter
-* Stores the latest oracle hygiene status per protocol (and optionally per feed)
+* Stores the latest oracle hygiene status per `(protocol, oracleRef)`
 * Emits standardized events that are indexable and composable
 
 Example state:
@@ -65,21 +65,55 @@ enum RiskStatus {
   NON_COMPLIANT
 }
 
-mapping(address => RiskStatus) public protocolStatus;
+struct Report {
+  RiskStatus status;
+  uint64 updatedAt;
+  address reporter;
+  string reason;
+}
+
+mapping(address => mapping(bytes32 => Report)) public reports;
 ```
 
 Example events:
 
 ```solidity
-event OracleCompliant(address protocol);
-event OracleNonCompliant(address protocol, address feed, string reason);
+event OracleCompliant(
+  address indexed protocol,
+  bytes32 indexed oracleRef,
+  address indexed reporter
+);
+
+event OracleNonCompliant(
+  address indexed protocol,
+  bytes32 indexed oracleRef,
+  address indexed reporter,
+  string reason
+);
+
+event OracleStatusUpdated(
+  address indexed protocol,
+  bytes32 indexed oracleRef,
+  RiskStatus status,
+  address indexed reporter,
+  string reason
+);
+```
+
+Example write API:
+
+```solidity
+function reportCompliant(address protocol, bytes32 oracleRef) external;
+function reportNonCompliant(address protocol, bytes32 oracleRef, string calldata reason) external;
+function addrToOracleRef(address feed) public pure returns (bytes32);
 ```
 
 **Design notes:**
 
 * Minimal logic on-chain
 * No oracle validation performed in Solidity
-* Access controlled to an allowlisted reporter (MVP)
+* Access controlled to an allowlisted reporter set by owner
+* Input guards for `protocol != address(0)` and `oracleRef != bytes32(0)`
 
 ---
 
@@ -106,15 +140,19 @@ The dashboard may be implemented as:
 ## Data Flow
 
 ```
-Protocol Address
+Protocol Address + Feed Address
       ↓
 CRE Workflow: oracle_scanner
       ↓
 Feed status check (recommended / deprecated / unknown)
       ↓
-OracleComplianceRegistry.report(protocol, status, details)
+Feed Address normalized to oracleRef (bytes32)
       ↓
-On-chain event emitted (OracleCompliant / OracleNonCompliant)
+OracleRegistry.reportCompliant(protocol, oracleRef)
+or
+OracleRegistry.reportNonCompliant(protocol, oracleRef, reason)
+      ↓
+On-chain event emitted (OracleCompliant / OracleNonCompliant / OracleStatusUpdated)
       ↓
 Dashboard indexes events and displays findings
 ```

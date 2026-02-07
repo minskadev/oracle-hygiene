@@ -6,7 +6,7 @@ Demonstrate end-to-end detection and onchain signaling of deprecated / unsafe or
 ## Actors
 - “Protocol” contract: represents a real integration that uses a specific feed
 - Oracle scanner (CRE): checks feed status
-- OracleRegistry contract: emits compliance events
+- OracleRegistry contract: stores latest report per `(protocol, oracleRef)` and emits events
 - Dashboard or logs: displays results
 
 ## Demo Steps
@@ -15,19 +15,20 @@ Demonstrate end-to-end detection and onchain signaling of deprecated / unsafe or
 - Open the protocol contract
 - Highlight the feed address it uses
 - Explain: “This feed is deprecated / not recommended (in the demo dataset)”
+- Show how feed address maps to `oracleRef` (`bytes32(uint256(uint160(feed)))`)
 
 ### 2) Run the CRE scan
 - Run `cre` workflow with inputs (protocol address, chain)
-- Workflow outputs: `NON_COMPLIANT`, the feed address, and reason
+- Workflow outputs: `NON_COMPLIANT`, `oracleRef`, and reason
 
 ### 3) Write onchain signal
-- The workflow calls `OracleRegistry.reportNonCompliant(...)`
+- The workflow calls `OracleRegistry.reportNonCompliant(protocol, oracleRef, reason)`
 - Show tx hash and emitted event:
-  - `OracleNonCompliant(protocol, feed, reason)`
+  - `OracleNonCompliant(protocol, oracleRef, reporter, reason)`
 
 ### 4) Show the dashboard/log view
-- Display the protocol status
-- Show the detected feed and reason
+- Display the report for `(protocol, oracleRef)`
+- Show status, reason, reporter, and `updatedAt`
 - Show time of detection and chain
 
 ## What judges should notice
@@ -37,7 +38,6 @@ Demonstrate end-to-end detection and onchain signaling of deprecated / unsafe or
 - It’s practical: teams can point it at their protocol
 
 ## Stretch (only if time allows)
-- Add “Compliant” state updates
-- Add allowlist / reporter auth
 - Add multi-chain support
 - Add a second risk type (e.g., staleness / heartbeat mismatch)
+- Add automated notifications from indexed events

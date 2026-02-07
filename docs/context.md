@@ -10,6 +10,56 @@ This is a monitoring and signaling system — not an oracle replacement and not 
 
 ---
 
+## Current Onchain Registry (Implemented)
+
+The onchain contract is `OracleRegistry` in `src/OracleRegistry.sol`.
+
+It stores the latest report per `(protocol, oracleRef)`:
+
+```solidity
+mapping(address => mapping(bytes32 => Report)) public reports;
+```
+
+Where:
+
+```solidity
+struct Report {
+  RiskStatus status;   // UNKNOWN, COMPLIANT, NON_COMPLIANT
+  uint64 updatedAt;    // block timestamp when report was written
+  address reporter;    // allowlisted reporter that submitted
+  string reason;       // reason string, used for non-compliance
+}
+```
+
+Write functions used by CRE:
+
+```solidity
+reportCompliant(address protocol, bytes32 oracleRef)
+reportNonCompliant(address protocol, bytes32 oracleRef, string reason)
+```
+
+Event surface:
+
+```solidity
+OracleCompliant(protocol, oracleRef, reporter)
+OracleNonCompliant(protocol, oracleRef, reporter, reason)
+OracleStatusUpdated(protocol, oracleRef, status, reporter, reason)
+```
+
+`oracleRef` is a `bytes32` key. For feeds represented as addresses, the helper conversion is:
+
+```solidity
+bytes32(uint256(uint160(feedAddress)))
+```
+
+The contract uses owner-managed reporter allowlisting and validates:
+
+* `protocol != address(0)`
+* `oracleRef != bytes32(0)`
+* `reason` is non-empty for non-compliant reports
+
+---
+
 ## Problem Statement
 
 Many on-chain protocols unknowingly use:
@@ -57,7 +107,7 @@ The system should:
 
 * Detect oracle hygiene issues automatically
 * Emit standardized **on-chain events** when issues are found
-* Maintain a **protocol risk status registry**
+* Maintain a **per (protocol, oracleRef) report registry**
 * Provide a **human-readable dashboard or report**
 
 This enables:
