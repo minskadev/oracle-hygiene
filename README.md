@@ -18,3 +18,6 @@ Chainlink oracle feed usage and emits onchain compliance signals.
 - Foundry deploy scripts are documented in `docs/deployment.md`
 - Local/Anvil script: `script/DeployOracleRegistryLocal.s.sol`
 - Testnet script: `script/DeployOracleRegistryTestnet.s.sol`
+- Receiver local/anvil script: `script/DeployOracleRegistryReceiverLocal.s.sol`
+- Receiver testnet script: `script/DeployOracleRegistryReceiverTestnet.s.sol`
+- Local CRE forwarder shim: `script/DeployMockCREForwarderLocal.s.sol`
