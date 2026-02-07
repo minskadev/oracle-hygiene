@@ -1,41 +1,145 @@
 # Architecture
 
 ## Overview
-This project uses a lightweight offchain monitor to continuously scan protocols for oracle usage and compare feeds against known metadata (e.g., deprecated / not recommended). When a violation is found, the system writes an onchain compliance signal.
+
+This project implements an **oracle hygiene monitoring system** that continuously scans on-chain protocols for oracle usage, validates those feeds against known metadata (e.g. deprecated / not recommended), and emits **on-chain compliance signals** when violations are detected.
+
+The architecture is intentionally lightweight, modular, and hackathon-appropriate, while remaining extensible for future oracle health checks.
+
+---
 
 ## Components
 
 ### 1) Oracle Scanner (CRE Workflow)
-- Input: `protocol address`, `chain`
-- Collects the feeds used by the protocol (via known interface patterns or configured mappings)
-- Checks each feed against a “feed status source” (deprecated / recommended / unknown)
-- Output: a structured result (compliant / non-compliant, reason)
 
-### 2) Oracle Registry Contract
-- Receives reports from the scanner
-- Stores the latest status per (protocol, feed)
-- Emits events that other apps / dashboards / governance can subscribe to
+**Role:** Off-chain detection and normalization of oracle hygiene risk.
 
-### 3) Dashboard (Optional, but demo-friendly)
-- Displays a protocol’s feeds and their status
-- Shows historical alerts (from onchain events)
-- Provides “shareable” links for judges
+* **Inputs**:
 
-## Data flow
+  * Protocol contract address
+  * Chain ID
+* **Responsibilities**:
 
+  * Discover which Chainlink feeds a protocol uses (via known interface patterns, ABI inspection, or configured mappings)
+  * Check each feed against a **feed status source** (recommended / deprecated / unknown)
+  * Normalize findings into a structured compliance result
+* **Outputs**:
+
+  * Compliance status (`COMPLIANT`, `NON_COMPLIANT`, `UNKNOWN`)
+  * One or more issues with explicit reasons
+
+Example output:
+
+```json
+{
+  "protocol": "0xProtocol",
+  "chainId": 1,
+  "status": "NON_COMPLIANT",
+  "issues": [
+    {
+      "feed": "0xFeed",
+      "reason": "DEPRECATED_FEED"
+    }
+  ]
+}
+```
+
+The scanner is implemented as a **Chainlink CRE workflow**, acting as the automation and coordination layer rather than a simple cron job.
+
+---
+
+### 2) Oracle Compliance Registry (Smart Contract)
+
+**Role:** On-chain signaling and minimal state registry.
+
+* Receives reports from a trusted scanner / reporter
+* Stores the latest oracle hygiene status per protocol (and optionally per feed)
+* Emits standardized events that are indexable and composable
+
+Example state:
+
+```solidity
+enum RiskStatus {
+  UNKNOWN,
+  COMPLIANT,
+  NON_COMPLIANT
+}
+
+mapping(address => RiskStatus) public protocolStatus;
+```
+
+Example events:
+
+```solidity
+event OracleCompliant(address protocol);
+event OracleNonCompliant(address protocol, address feed, string reason);
+```
+
+**Design notes:**
+
+* Minimal logic on-chain
+* No oracle validation performed in Solidity
+* Access controlled to an allowlisted reporter (MVP)
+
+---
+
+### 3) Dashboard / Reporting Layer (Optional but Demo-Friendly)
+
+**Role:** Human-readable visibility into oracle hygiene.
+
+* Displays a protocol’s detected feeds and compliance status
+* Indexes historical alerts via on-chain events
+* Provides shareable views suitable for hackathon judges
+
+**Data sources:**
+
+* Indexed on-chain events
+* (Optional) cached off-chain scan results
+
+The dashboard may be implemented as:
+
+* A lightweight React app, or
+* A static / CLI-based report for MVP
+
+---
+
+## Data Flow
+
+```
 Protocol Address
       ↓
-CRE Workflow: oracle_scan
+CRE Workflow: oracle_scanner
       ↓
-Feed status check (deprecated / recommended)
+Feed status check (recommended / deprecated / unknown)
       ↓
-OracleRegistry.reportNonCompliant(protocol, feed, reason)
+OracleComplianceRegistry.report(protocol, status, details)
       ↓
-Event emitted: OracleNonCompliant(protocol, feed, reason)
+On-chain event emitted (OracleCompliant / OracleNonCompliant)
       ↓
 Dashboard indexes events and displays findings
+```
+
+---
 
 ## Key Design Choices
-- **CRE** is used to coordinate and automate the monitoring workflow
-- Onchain events enable composability: anyone can subscribe or build on top
-- Start simple: one chain + one example protocol + one deprecated feed scenario
+
+* **CRE-first automation**: CRE coordinates monitoring, validation, and reporting
+* **On-chain events as the primary signal** for composability and transparency
+* **Separation of concerns**: off-chain detection, on-chain signaling, off-chain visualization
+* **Start simple**:
+
+  * One chain
+  * One example protocol
+  * One deprecated feed scenario
+
+---
+
+## Extensibility
+
+The architecture is designed so new oracle checks can be added as independent modules, for example:
+
+* Feed staleness / heartbeat violations
+* Deprecated proxy usage
+* Decimal mismatches
+
+These extensions should not require changes to on-chain contracts.
