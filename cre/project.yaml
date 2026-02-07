@@ -26,8 +26,13 @@
 # ==========================================================================
 staging-settings:
   rpcs:
-    - chain-name: ethereum-testnet-sepolia
-      url: https://ethereum-sepolia-rpc.publicnode.com
+    - chain-name: anvil-devnet
+      url: http://127.0.0.1:8545
+  experimental-chains:
+    - chain-selector: 7759470850252068959
+      rpc-url: http://127.0.0.1:8545
+      # Set this to your deployed MockCREForwarder address for local simulation.
+      forwarder: "0x1111111111111111111111111111111111111111"
 
 # ==========================================================================
 production-settings:
