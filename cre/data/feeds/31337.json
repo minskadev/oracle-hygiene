@@ -1,0 +1,14 @@
+{
+  "deprecated": [
+    {
+      "address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "reason": "Deprecated feed - stale heartbeat"
+    }
+  ],
+  "recommended": [
+    {
+      "address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "reason": "Recommended active feed"
+    }
+  ]
+}
