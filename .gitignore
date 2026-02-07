@@ -1,0 +1,13 @@
+# CRE secrets
+cre/secrets.yaml
+cre/**/secrets.yaml
+
+# CRE node deps
+cre/**/node_modules/
+cre/**/dist/
+cre/**/.turbo/
+
+# Foundry
+out/
+cache/
+broadcast/
