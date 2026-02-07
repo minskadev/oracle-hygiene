@@ -7,6 +7,10 @@ cre/**/node_modules/
 cre/**/dist/
 cre/**/.turbo/
 
+# CRE compilation files
+cre/**/tmp.js
+cre/**/tmp.wasm
+
 # Foundry
 out/
 cache/
