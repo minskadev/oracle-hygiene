@@ -11,3 +11,8 @@ cre/**/.turbo/
 out/
 cache/
 broadcast/
+
+# Local environment files
+.env
+.env.*
+!.env.example
