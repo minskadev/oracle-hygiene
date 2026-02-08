@@ -1,0 +1,226 @@
+:root {
+  color-scheme: light;
+  --bg: #f6f7fb;
+  --surface: #ffffff;
+  --surface-border: #dce1ea;
+  --text: #10223a;
+  --muted: #556577;
+  --accent: #0d6efd;
+  --accent-strong: #0a58ca;
+  --danger: #c62828;
+  --unknown: #546e7a;
+  --good: #2e7d32;
+  --bad: #ad1457;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  background: radial-gradient(circle at top right, #ecf5ff 0%, var(--bg) 45%, #eff3fb 100%);
+  color: var(--text);
+}
+
+a {
+  color: inherit;
+}
+
+.page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 32px 20px 48px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--surface-border);
+  border-radius: 14px;
+  box-shadow: 0 8px 22px rgba(20, 36, 64, 0.08);
+  overflow: hidden;
+}
+
+.card-header {
+  padding: 24px 24px 12px;
+}
+
+.card-header h1 {
+  margin: 0;
+  font-size: clamp(1.4rem, 2.5vw, 2rem);
+}
+
+.card-header p {
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+
+.controls {
+  padding: 8px 24px 24px;
+  display: grid;
+  gap: 16px;
+}
+
+.control-row {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(220px, 1fr) minmax(200px, 260px) auto auto;
+  align-items: end;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+}
+
+.field label {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.field input,
+.field select {
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid #c8d1df;
+  padding: 0 12px;
+  font: inherit;
+  color: var(--text);
+  background: #ffffff;
+}
+
+.field input:focus,
+.field select:focus {
+  outline: 2px solid rgba(13, 110, 253, 0.25);
+  border-color: var(--accent);
+}
+
+.btn {
+  height: 42px;
+  border: 0;
+  border-radius: 10px;
+  padding: 0 16px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.btn-primary:hover:enabled {
+  background: var(--accent-strong);
+}
+
+.btn-secondary {
+  background: #edf2fa;
+  color: var(--text);
+}
+
+.btn-secondary:hover:enabled {
+  background: #e2e9f5;
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.message {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 0.93rem;
+}
+
+.message-error {
+  color: #8b2020;
+  background: #ffe8e8;
+  border: 1px solid #f2b8b8;
+}
+
+.message-info {
+  color: #104a82;
+  background: #e9f3ff;
+  border: 1px solid #bfdcff;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  border-top: 1px solid var(--surface-border);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 980px;
+}
+
+thead th {
+  text-align: left;
+  font-size: 0.82rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 14px 16px;
+  background: #f5f8fc;
+}
+
+tbody td {
+  padding: 14px 16px;
+  border-top: 1px solid #ebeff6;
+  vertical-align: top;
+}
+
+code {
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 0.84rem;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+
+.status-unknown {
+  color: #304857;
+  background: #e4edf2;
+}
+
+.status-compliant {
+  color: #1f5f25;
+  background: #d7f0d9;
+}
+
+.status-non-compliant {
+  color: #7d1638;
+  background: #f8d8e5;
+}
+
+.empty-state {
+  padding: 18px 24px 26px;
+  color: var(--muted);
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+@media (max-width: 920px) {
+  .control-row {
+    grid-template-columns: 1fr;
+  }
+}
