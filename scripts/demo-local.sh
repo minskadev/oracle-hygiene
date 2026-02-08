@@ -30,7 +30,15 @@ cleanup() {
     cp "${CONFIG_BACKUP}" "${WORKFLOW_CONFIG}" || true
   fi
   if [[ "${ANVIL_STARTED_BY_SCRIPT}" -eq 1 && -n "${ANVIL_PID}" ]]; then
-    kill "${ANVIL_PID}" >/dev/null 2>&1 || true
+    case "${DEMO_KEEP_ANVIL_RUNNING:-true}" in
+      true|TRUE|1|yes|YES)
+        log "Leaving Anvil running at ${LOCAL_RPC_URL} (pid ${ANVIL_PID})."
+        log "Stop it with: kill ${ANVIL_PID}"
+        ;;
+      *)
+        kill "${ANVIL_PID}" >/dev/null 2>&1 || true
+        ;;
+    esac
   fi
   rm -f "${PROJECT_BACKUP}" "${CONFIG_BACKUP}" "${DEPLOY_LOG_FILE}" "${CRE_ENV_FILE}" "${CRE_OUTPUT_FILE}" || true
 }
