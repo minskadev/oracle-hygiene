@@ -10,6 +10,7 @@ DASHBOARD_DIR="${ROOT_DIR}/apps/dashboard"
 DASHBOARD_HOST="${DASHBOARD_HOST:-127.0.0.1}"
 DASHBOARD_PORT="${DASHBOARD_PORT:-3000}"
 DASHBOARD_LOG_FILE="${DASHBOARD_LOG_FILE:-/tmp/oracle-hygiene-dashboard.log}"
+DASHBOARD_META_FILE="${DASHBOARD_META_FILE:-/tmp/oracle-hygiene-dashboard.meta}"
 DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 
 PROJECT_YAML="${ROOT_DIR}/cre/project.yaml"
@@ -68,6 +69,43 @@ is_port_open() {
   local host="$1"
   local port="$2"
   (echo >"/dev/tcp/${host}/${port}") >/dev/null 2>&1
+}
+
+dashboard_meta_value() {
+  local key="$1"
+  if [[ ! -f "${DASHBOARD_META_FILE}" ]]; then
+    return 1
+  fi
+
+  grep -E "^${key}=" "${DASHBOARD_META_FILE}" | tail -n 1 | cut -d "=" -f 2-
+}
+
+write_dashboard_meta() {
+  local pid="$1"
+  cat > "${DASHBOARD_META_FILE}" <<EOF
+PID=${pid}
+RPC_URL=${LOCAL_RPC_URL}
+ORACLE_REGISTRY=${ORACLE_REGISTRY}
+HOST=${DASHBOARD_HOST}
+PORT=${DASHBOARD_PORT}
+EOF
+}
+
+stop_dashboard_listener() {
+  local port="$1"
+  local stopped=0
+
+  if command -v lsof >/dev/null 2>&1; then
+    mapfile -t dashboard_pids < <(lsof -tiTCP:"${port}" -sTCP:LISTEN 2>/dev/null | awk '!seen[$0]++')
+    if [[ "${#dashboard_pids[@]}" -gt 0 ]]; then
+      kill "${dashboard_pids[@]}" >/dev/null 2>&1 || true
+      stopped=1
+    fi
+  fi
+
+  if [[ "${stopped}" -eq 0 ]] && command -v fuser >/dev/null 2>&1; then
+    fuser -k "${port}/tcp" >/dev/null 2>&1 || true
+  fi
 }
 
 extract_address() {
@@ -225,9 +263,51 @@ for tx_hash in "${TX_HASHES[@]}"; do
   echo "  ${tx_hash}"
 done
 if is_truthy "${DEMO_START_DASHBOARD}"; then
+  SHOULD_START_DASHBOARD=1
+
   if is_port_open "${DASHBOARD_HOST}" "${DASHBOARD_PORT}"; then
-    log "Dashboard already running at http://${DASHBOARD_HOST}:${DASHBOARD_PORT}."
-  else
+    DASHBOARD_RESTART_REASON=""
+    META_PID="$(dashboard_meta_value PID || true)"
+    META_RPC_URL="$(dashboard_meta_value RPC_URL || true)"
+    META_ORACLE_REGISTRY="$(dashboard_meta_value ORACLE_REGISTRY || true)"
+    META_HOST="$(dashboard_meta_value HOST || true)"
+    META_PORT="$(dashboard_meta_value PORT || true)"
+
+    if [[ -z "${META_RPC_URL}" || -z "${META_ORACLE_REGISTRY}" || -z "${META_HOST}" || -z "${META_PORT}" ]]; then
+      DASHBOARD_RESTART_REASON="missing dashboard metadata"
+    elif [[ "${META_RPC_URL}" != "${LOCAL_RPC_URL}" ]]; then
+      DASHBOARD_RESTART_REASON="RPC changed (${META_RPC_URL} -> ${LOCAL_RPC_URL})"
+    elif [[ "${META_ORACLE_REGISTRY}" != "${ORACLE_REGISTRY}" ]]; then
+      DASHBOARD_RESTART_REASON="registry changed (${META_ORACLE_REGISTRY} -> ${ORACLE_REGISTRY})"
+    elif [[ "${META_HOST}" != "${DASHBOARD_HOST}" || "${META_PORT}" != "${DASHBOARD_PORT}" ]]; then
+      DASHBOARD_RESTART_REASON="host/port changed (${META_HOST}:${META_PORT} -> ${DASHBOARD_HOST}:${DASHBOARD_PORT})"
+    fi
+
+    if [[ -n "${DASHBOARD_RESTART_REASON}" ]]; then
+      log "Restarting dashboard because ${DASHBOARD_RESTART_REASON}."
+      if [[ -n "${META_PID}" ]] && kill -0 "${META_PID}" >/dev/null 2>&1; then
+        kill "${META_PID}" >/dev/null 2>&1 || true
+      fi
+      stop_dashboard_listener "${DASHBOARD_PORT}"
+
+      for _ in $(seq 1 20); do
+        if ! is_port_open "${DASHBOARD_HOST}" "${DASHBOARD_PORT}"; then
+          break
+        fi
+        sleep 1
+      done
+
+      if is_port_open "${DASHBOARD_HOST}" "${DASHBOARD_PORT}"; then
+        echo "Failed to stop existing dashboard on ${DASHBOARD_HOST}:${DASHBOARD_PORT}." >&2
+        exit 1
+      fi
+    else
+      SHOULD_START_DASHBOARD=0
+      log "Dashboard already running at http://${DASHBOARD_HOST}:${DASHBOARD_PORT} with matching config."
+    fi
+  fi
+
+  if [[ "${SHOULD_START_DASHBOARD}" -eq 1 ]]; then
     if [[ ! -d "${DASHBOARD_DIR}/node_modules" ]]; then
       log "Installing dashboard dependencies in ${DASHBOARD_DIR}."
       (cd "${DASHBOARD_DIR}" && npm install)
@@ -260,6 +340,7 @@ if is_truthy "${DEMO_START_DASHBOARD}"; then
       tail -n 40 "${DASHBOARD_LOG_FILE}" || true
       exit 1
     fi
+    write_dashboard_meta "${DASHBOARD_PID}"
 
     echo "Dashboard URL: http://${DASHBOARD_HOST}:${DASHBOARD_PORT}"
     echo "Dashboard PID: ${DASHBOARD_PID}"
