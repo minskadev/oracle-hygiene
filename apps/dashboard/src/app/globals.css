@@ -32,7 +32,7 @@ a {
 }
 
 .page {
-  max-width: 1200px;
+  max-width: 1680px;
   margin: 0 auto;
   padding: 32px 20px 48px;
 }
@@ -160,7 +160,8 @@ a {
 table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 980px;
+  min-width: 0;
+  table-layout: fixed;
 }
 
 thead th {
@@ -171,17 +172,44 @@ thead th {
   color: var(--muted);
   padding: 14px 16px;
   background: #f5f8fc;
+  overflow-wrap: anywhere;
 }
 
 tbody td {
   padding: 14px 16px;
   border-top: 1px solid #ebeff6;
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
 code {
   font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
-  font-size: 0.84rem;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+thead th:nth-child(1) {
+  width: 20%;
+}
+
+thead th:nth-child(2) {
+  width: 20%;
+}
+
+thead th:nth-child(3) {
+  width: 10%;
+}
+
+thead th:nth-child(4) {
+  width: 10%;
+}
+
+thead th:nth-child(5) {
+  width: 10%;
+}
+
+thead th:nth-child(6) {
+  width: 20%;
 }
 
 .status-badge {
