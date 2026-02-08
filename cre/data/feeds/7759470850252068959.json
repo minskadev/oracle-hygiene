@@ -1,0 +1,9 @@
+{
+  "deprecated": [
+    {
+      "address": "0x3333333333333333333333333333333333333333",
+      "reason": "Demo: deprecated oracle feed used for local reproduction"
+    }
+  ],
+  "recommended": []
+}

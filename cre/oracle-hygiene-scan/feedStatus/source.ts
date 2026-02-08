@@ -1,5 +1,5 @@
 import { isAddress } from 'viem'
-import { resolveStaticFeedStatus } from './staticList'
+import { resolveStaticFeedStatus, type ChainReference } from './staticList'
 
 export type FeedStatus = 'UNKNOWN' | 'COMPLIANT' | 'NON_COMPLIANT'
 
@@ -14,7 +14,7 @@ export type FeedStatusResult = {
 const INVALID_FEED_ADDRESS_REASON = 'Invalid feed address'
 const FEED_NOT_FOUND_REASON = 'Feed not found in status list'
 
-export const getFeedStatus = (chainId: number, feedAddress: string): FeedStatusResult => {
+export const getFeedStatus = (chainReference: ChainReference, feedAddress: string): FeedStatusResult => {
 	if (!isAddress(feedAddress, { strict: false })) {
 		return {
 			status: 'UNKNOWN',
@@ -23,7 +23,7 @@ export const getFeedStatus = (chainId: number, feedAddress: string): FeedStatusR
 		}
 	}
 
-	const resolvedStatus = resolveStaticFeedStatus(chainId, feedAddress.toLowerCase())
+	const resolvedStatus = resolveStaticFeedStatus(chainReference, feedAddress.toLowerCase())
 
 	if (resolvedStatus) {
 		return {

@@ -43,7 +43,7 @@ const abiGetterAdapterSchema = z.object({
 })
 
 const targetSchema = z.object({
-	chainId: z.number().int().nonnegative(),
+	chainId: z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)]),
 	protocolAddress: z.string(),
 	label: z.string().optional(),
 	adapter: z.discriminatedUnion('type', [staticAdapterSchema, abiGetterAdapterSchema]),
