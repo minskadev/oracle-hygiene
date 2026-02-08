@@ -5,8 +5,9 @@ This CRE workflow performs discovery + feed status resolution on each cron tick.
 Flow:
 
 1. Discover protocol/feed pairs from configured `targets` (`scanTargets`).
-2. Resolve each feed status via `getFeedStatus(chainId, feedAddress)`.
-3. Submit onchain reports only for `NON_COMPLIANT` feeds via existing receiver/report flow.
+2. Verify each discovered candidate feed with `isChainlinkAggregator(...)` before status lookup.
+3. Resolve each verified feed status via `getFeedStatus(chainId, feedAddress)`.
+4. Submit onchain reports only for `NON_COMPLIANT` feeds via existing receiver/report flow.
 
 `COMPLIANT` and `UNKNOWN` feeds are not submitted.
 
@@ -17,6 +18,7 @@ Flow:
 ```json
 {
   "schedule": "*/30 * * * * *",
+  "verifyFeeds": true,
   "evm": {
     "chainSelectorName": "ethereum-testnet-sepolia",
     "isTestnet": true,
@@ -49,6 +51,7 @@ Notes:
 * `static` adapter emits configured `feeds` directly.
 * `abi-getter` adapter attempts these zero-arg address getters (best effort):
   `priceFeed()`, `oracle()`, `feed()`, `aggregator()`, `getPriceFeed()`, `chainlinkFeed()`.
+* `verifyFeeds` defaults to `true`; set `false` only for deterministic local demos that use a fake feed address.
 * Invalid addresses are skipped.
 * Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
 * Submission payload format is unchanged (`reportCompliant` / `reportNonCompliant` calldata).

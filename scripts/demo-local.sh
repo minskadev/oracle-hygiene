@@ -183,6 +183,7 @@ fi
 cat > "${WORKFLOW_CONFIG}" <<EOF
 {
   "schedule": "*/30 * * * * *",
+  "verifyFeeds": false,
   "evm": {
     "chainSelectorName": "anvil-devnet",
     "isTestnet": true,
