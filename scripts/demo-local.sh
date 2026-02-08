@@ -6,6 +6,11 @@ LOCAL_RPC_URL="${LOCAL_RPC_URL:-http://127.0.0.1:8545}"
 LOCAL_CHAIN_SELECTOR="7759470850252068959"
 DEMO_FEED_ADDRESS="0x3333333333333333333333333333333333333333"
 ANVIL_DEFAULT_PRIVATE_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+DASHBOARD_DIR="${ROOT_DIR}/apps/dashboard"
+DASHBOARD_HOST="${DASHBOARD_HOST:-127.0.0.1}"
+DASHBOARD_PORT="${DASHBOARD_PORT:-3000}"
+DASHBOARD_LOG_FILE="${DASHBOARD_LOG_FILE:-/tmp/oracle-hygiene-dashboard.log}"
+DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 
 PROJECT_YAML="${ROOT_DIR}/cre/project.yaml"
 WORKFLOW_CONFIG="${ROOT_DIR}/cre/oracle-hygiene-scan/config.staging.json"
@@ -52,6 +57,19 @@ require_cmd() {
   fi
 }
 
+is_truthy() {
+  case "$1" in
+    true|TRUE|1|yes|YES) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_port_open() {
+  local host="$1"
+  local port="$2"
+  (echo >"/dev/tcp/${host}/${port}") >/dev/null 2>&1
+}
+
 extract_address() {
   local key="$1"
   grep -Eo "${key}=0x[0-9a-fA-F]{40}" "${DEPLOY_LOG_FILE}" | tail -n 1 | cut -d "=" -f 2
@@ -61,6 +79,9 @@ require_cmd forge
 require_cmd cast
 require_cmd cre
 require_cmd anvil
+if is_truthy "${DEMO_START_DASHBOARD}"; then
+  require_cmd npm
+fi
 
 PROJECT_BACKUP="$(mktemp /tmp/oracle-hygiene-project.XXXXXX.yaml)"
 CONFIG_BACKUP="$(mktemp /tmp/oracle-hygiene-config.XXXXXX.json)"
@@ -202,5 +223,49 @@ echo "Submission tx hashes:"
 for tx_hash in "${TX_HASHES[@]}"; do
   echo "  ${tx_hash}"
 done
-echo "Next steps: Start dashboard and load reports for protocol ${DEMO_LENDING_PROTOCOL}"
+if is_truthy "${DEMO_START_DASHBOARD}"; then
+  if is_port_open "${DASHBOARD_HOST}" "${DASHBOARD_PORT}"; then
+    log "Dashboard already running at http://${DASHBOARD_HOST}:${DASHBOARD_PORT}."
+  else
+    if [[ ! -d "${DASHBOARD_DIR}/node_modules" ]]; then
+      log "Installing dashboard dependencies in ${DASHBOARD_DIR}."
+      (cd "${DASHBOARD_DIR}" && npm install)
+    fi
+
+    log "Starting dashboard at http://${DASHBOARD_HOST}:${DASHBOARD_PORT}."
+    (
+      cd "${DASHBOARD_DIR}"
+      NEXT_PUBLIC_LOCAL_RPC_URL="${LOCAL_RPC_URL}" \
+      NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY="${ORACLE_REGISTRY}" \
+      npm run dev -- --hostname "${DASHBOARD_HOST}" --port "${DASHBOARD_PORT}"
+    ) >"${DASHBOARD_LOG_FILE}" 2>&1 &
+    DASHBOARD_PID="$!"
+
+    for _ in $(seq 1 30); do
+      if is_port_open "${DASHBOARD_HOST}" "${DASHBOARD_PORT}"; then
+        break
+      fi
+      if ! kill -0 "${DASHBOARD_PID}" >/dev/null 2>&1; then
+        echo "Dashboard failed to start. See ${DASHBOARD_LOG_FILE}." >&2
+        tail -n 40 "${DASHBOARD_LOG_FILE}" || true
+        exit 1
+      fi
+      sleep 1
+    done
+
+    if ! is_port_open "${DASHBOARD_HOST}" "${DASHBOARD_PORT}"; then
+      echo "Dashboard did not become reachable on ${DASHBOARD_HOST}:${DASHBOARD_PORT}." >&2
+      kill "${DASHBOARD_PID}" >/dev/null 2>&1 || true
+      tail -n 40 "${DASHBOARD_LOG_FILE}" || true
+      exit 1
+    fi
+
+    echo "Dashboard URL: http://${DASHBOARD_HOST}:${DASHBOARD_PORT}"
+    echo "Dashboard PID: ${DASHBOARD_PID}"
+    echo "Dashboard logs: ${DASHBOARD_LOG_FILE}"
+  fi
+  echo "Next steps: Open http://${DASHBOARD_HOST}:${DASHBOARD_PORT} and load reports for protocol ${DEMO_LENDING_PROTOCOL}"
+else
+  echo "Next steps: Start dashboard and load reports for protocol ${DEMO_LENDING_PROTOCOL}"
+fi
 echo "Checked blocks: ${START_BLOCK} -> latest"
