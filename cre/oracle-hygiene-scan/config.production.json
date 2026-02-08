@@ -6,17 +6,24 @@
     "reportReceiverAddress": "0x1111111111111111111111111111111111111111",
     "gasLimit": "800000"
   },
-  "findings": [
+  "targets": [
     {
+      "chainId": 11155111,
       "protocolAddress": "0x2222222222222222222222222222222222222222",
-      "feedAddress": "0x3333333333333333333333333333333333333333",
-      "status": "NON_COMPLIANT",
-      "reason": "DEPRECATED_FEED"
+      "label": "sample-static-target-1",
+      "adapter": {
+        "type": "static",
+        "feeds": ["0x3333333333333333333333333333333333333333"]
+      }
     },
     {
+      "chainId": 11155111,
       "protocolAddress": "0x4444444444444444444444444444444444444444",
-      "oracleRef": "0x0000000000000000000000005555555555555555555555555555555555555555",
-      "status": "COMPLIANT"
+      "label": "sample-static-target-2",
+      "adapter": {
+        "type": "static",
+        "feeds": ["0x5555555555555555555555555555555555555555"]
+      }
     }
   ]
 }
