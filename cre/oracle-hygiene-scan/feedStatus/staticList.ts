@@ -1,8 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { isAddress } from 'viem'
 import { z } from 'zod'
+import feedList31337 from '../../data/feeds/31337.json'
 
 const addressSchema = z.string().refine((value) => isAddress(value, { strict: false }), {
 	message: 'Invalid address',
@@ -30,7 +28,10 @@ type ResolvedStaticStatus = {
 	reason: string
 }
 
-const moduleDir = dirname(fileURLToPath(import.meta.url))
+const bundledFeedLists: Record<number, unknown> = {
+	31337: feedList31337,
+}
+
 const statusListCache = new Map<number, StaticFeedList>()
 
 const normalizeList = (list: StaticFeedList): StaticFeedList => {
@@ -48,25 +49,19 @@ const normalizeList = (list: StaticFeedList): StaticFeedList => {
 
 const emptyFeedList: StaticFeedList = { deprecated: [], recommended: [] }
 
-const getFeedListPath = (chainId: number): string => {
-	return resolve(moduleDir, '../../data/feeds', `${chainId}.json`)
-}
-
 const loadStaticFeedList = (chainId: number): StaticFeedList => {
 	const cached = statusListCache.get(chainId)
 	if (cached) {
 		return cached
 	}
 
-	const feedListPath = getFeedListPath(chainId)
-	if (!existsSync(feedListPath)) {
+	const bundled = bundledFeedLists[chainId]
+	if (!bundled) {
 		statusListCache.set(chainId, emptyFeedList)
 		return emptyFeedList
 	}
 
-	const fileContents = readFileSync(feedListPath, 'utf8')
-	const parsed = JSON.parse(fileContents)
-	const validated = staticFeedListSchema.parse(parsed)
+	const validated = staticFeedListSchema.parse(bundled)
 	const normalized = normalizeList(validated)
 
 	statusListCache.set(chainId, normalized)

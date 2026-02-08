@@ -1,14 +1,14 @@
 # Oracle Hygiene Scan (CRE Workflow)
 
-This CRE workflow is a basic POC that submits oracle compliance findings
-to `OracleRegistry` on each cron tick.
+This CRE workflow performs discovery + feed status resolution on each cron tick.
 
-It calls:
+Flow:
 
-* `reportCompliant(address protocol, bytes32 oracleRef)`, or
-* `reportNonCompliant(address protocol, bytes32 oracleRef, string reason)`
+1. Discover protocol/feed pairs from configured `targets` (`scanTargets`).
+2. Resolve each feed status via `getFeedStatus(chainId, feedAddress)`.
+3. Submit onchain reports only for `NON_COMPLIANT` feeds via existing receiver/report flow.
 
-based on static `findings` in config.
+`COMPLIANT` and `UNKNOWN` feeds are not submitted.
 
 ## Config shape
 
@@ -23,17 +23,22 @@ based on static `findings` in config.
     "reportReceiverAddress": "0x...",
     "gasLimit": "800000"
   },
-  "findings": [
+  "targets": [
     {
+      "chainId": 11155111,
       "protocolAddress": "0x...",
-      "feedAddress": "0x...",
-      "status": "NON_COMPLIANT",
-      "reason": "DEPRECATED_FEED"
+      "label": "optional-label",
+      "adapter": {
+        "type": "static",
+        "feeds": ["0x...", "0x..."]
+      }
     },
     {
+      "chainId": 11155111,
       "protocolAddress": "0x...",
-      "oracleRef": "0x...64 hex chars...",
-      "status": "COMPLIANT"
+      "adapter": {
+        "type": "abi-getter"
+      }
     }
   ]
 }
@@ -41,9 +46,13 @@ based on static `findings` in config.
 
 Notes:
 
-* Each finding must provide either `oracleRef` or `feedAddress`.
-* If `feedAddress` is provided, workflow converts it to `oracleRef` by left-padding to bytes32.
-* `reason` is required for `NON_COMPLIANT`.
-* `reportReceiverAddress` should be your deployed `OracleRegistryReceiver` address.
+* `static` adapter emits configured `feeds` directly.
+* `abi-getter` adapter attempts these zero-arg address getters (best effort):
+  `priceFeed()`, `oracle()`, `feed()`, `aggregator()`, `getPriceFeed()`, `chainlinkFeed()`.
+* Invalid addresses are skipped.
+* Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
+* Submission payload format is unchanged (`reportCompliant` / `reportNonCompliant` calldata).
+* Optional idempotency read is applied before submit:
+  if current onchain report is already `NON_COMPLIANT` with the same reason, submit is skipped.
 * `cre/project.yaml` must point `staging-settings.experimental-chains[].forwarder` to a CRE forwarder contract.
 * For local Anvil simulation in this repo, use deployed `MockCREForwarder`.

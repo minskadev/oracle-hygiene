@@ -3,20 +3,22 @@
   "evm": {
     "chainSelectorName": "anvil-devnet",
     "isTestnet": true,
-    "reportReceiverAddress": "0x1111111111111111111111111111111111111111",
+    "reportReceiverAddress": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
     "gasLimit": "800000"
   },
-  "findings": [
+  "targets": [
     {
+      "chainId": 31337,
       "protocolAddress": "0x2222222222222222222222222222222222222222",
-      "feedAddress": "0x3333333333333333333333333333333333333333",
-      "status": "NON_COMPLIANT",
-      "reason": "DEPRECATED_FEED"
-    },
-    {
-      "protocolAddress": "0x4444444444444444444444444444444444444444",
-      "oracleRef": "0x0000000000000000000000005555555555555555555555555555555555555555",
-      "status": "COMPLIANT"
+      "label": "anvil-static-demo",
+      "adapter": {
+        "type": "static",
+        "feeds": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "0xcccccccccccccccccccccccccccccccccccccccc"
+        ]
+      }
     }
   ]
 }

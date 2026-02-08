@@ -3,22 +3,51 @@ import {
 	type CronPayload,
 	CronCapability,
 	EVMClient,
+	encodeCallMsg,
 	getNetwork,
 	handler,
 	hexToBase64,
+	LATEST_BLOCK_NUMBER,
 	Runner,
 	type Runtime,
 	TxStatus,
 } from '@chainlink/cre-sdk'
-import { type Address, encodeFunctionData, isAddress, padHex, type Hex } from 'viem'
+import {
+	decodeFunctionResult,
+	encodeFunctionData,
+	type Address,
+	isAddress,
+	padHex,
+	type Hex,
+	zeroAddress,
+} from 'viem'
 import { z } from 'zod'
-import { OracleRegistry } from '../contracts/abi'
+import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
+import { discoverAbiGetterFeedAddresses } from './discovery/abiGetter'
+import { getFeedStatus } from './feedStatus/source'
+import { scanTargets } from './scan'
 
 const addressSchema = z.string().refine((value) => isAddress(value), {
 	message: 'Invalid address',
 })
 
 const bytes32Schema = z.string().regex(/^0x[a-fA-F0-9]{64}$/, 'Invalid bytes32 value')
+
+const staticAdapterSchema = z.object({
+	type: z.literal('static'),
+	feeds: z.array(z.string()).min(1),
+})
+
+const abiGetterAdapterSchema = z.object({
+	type: z.literal('abi-getter'),
+})
+
+const targetSchema = z.object({
+	chainId: z.number().int().nonnegative(),
+	protocolAddress: z.string(),
+	label: z.string().optional(),
+	adapter: z.discriminatedUnion('type', [staticAdapterSchema, abiGetterAdapterSchema]),
+})
 
 const findingSchema = z
 	.object({
@@ -52,11 +81,18 @@ const configSchema = z.object({
 		reportReceiverAddress: addressSchema,
 		gasLimit: z.string(),
 	}),
-	findings: z.array(findingSchema).min(1),
+	targets: z.array(targetSchema).min(1),
 })
 
 type Config = z.infer<typeof configSchema>
 type Finding = z.infer<typeof findingSchema>
+type ReportStatus = 'UNKNOWN' | 'COMPLIANT' | 'NON_COMPLIANT'
+type TargetRunStats = {
+	discoveredFeeds: number
+	nonCompliantFeeds: number
+	submittedTxHashes: string[]
+	skippedDuplicateReports: number
+}
 
 const feedAddressToOracleRef = (feedAddress: Address): Hex => {
 	return padHex(feedAddress as Hex, { size: 32 })
@@ -68,6 +104,14 @@ const resolveOracleRef = (finding: Finding): Hex => {
 	}
 
 	return feedAddressToOracleRef(finding.feedAddress as Address)
+}
+
+const toErrorMessage = (error: unknown): string => {
+	if (error instanceof Error && error.message.length > 0) {
+		return error.message
+	}
+
+	return String(error)
 }
 
 const submitFinding = (
@@ -123,6 +167,107 @@ const submitFinding = (
 	return txHash
 }
 
+const getReportStatusFromCode = (statusCode: number | bigint): ReportStatus => {
+	if (statusCode === 1 || statusCode === 1n) {
+		return 'COMPLIANT'
+	}
+
+	if (statusCode === 2 || statusCode === 2n) {
+		return 'NON_COMPLIANT'
+	}
+
+	return 'UNKNOWN'
+}
+
+const resolveRegistryAddress = (
+	runtime: Runtime<Config>,
+	evmClient: EVMClient,
+): Address | undefined => {
+	try {
+		const callData = encodeFunctionData({
+			abi: OracleRegistryReceiver,
+			functionName: 'REGISTRY',
+		})
+
+		const response = evmClient.callContract(runtime, {
+			call: encodeCallMsg({
+				from: zeroAddress,
+				to: runtime.config.evm.reportReceiverAddress as Address,
+				data: callData,
+			}),
+			blockNumber: LATEST_BLOCK_NUMBER,
+		})
+
+		const registryAddress = decodeFunctionResult({
+			abi: OracleRegistryReceiver,
+			functionName: 'REGISTRY',
+			data: bytesToHex(response.result().data),
+		}) as Address
+
+		if (!isAddress(registryAddress)) {
+			runtime.log(`idempotency registry lookup returned invalid address=${String(registryAddress)}`)
+			return undefined
+		}
+
+		runtime.log(`idempotency registry lookup succeeded registry=${registryAddress}`)
+		return registryAddress
+	} catch (error) {
+		runtime.log(`idempotency registry lookup failed: ${toErrorMessage(error)}; continuing with submits`)
+		return undefined
+	}
+}
+
+const hasMatchingNonCompliantReport = (
+	runtime: Runtime<Config>,
+	evmClient: EVMClient,
+	registryAddress: Address,
+	finding: Finding,
+): boolean => {
+	const oracleRef = resolveOracleRef(finding)
+
+	try {
+		const callData = encodeFunctionData({
+			abi: OracleRegistry,
+			functionName: 'reports',
+			args: [finding.protocolAddress as Address, oracleRef],
+		})
+
+		const response = evmClient.callContract(runtime, {
+			call: encodeCallMsg({
+				from: zeroAddress,
+				to: registryAddress,
+				data: callData,
+			}),
+			blockNumber: LATEST_BLOCK_NUMBER,
+		})
+
+		const report = decodeFunctionResult({
+			abi: OracleRegistry,
+			functionName: 'reports',
+			data: bytesToHex(response.result().data),
+		}) as readonly [number | bigint, bigint, Address, string]
+
+		const existingStatus = getReportStatusFromCode(report[0])
+		const existingReason = report[3]
+
+		const isDuplicate =
+			existingStatus === 'NON_COMPLIANT' && existingReason === (finding.reason as string)
+
+		if (isDuplicate) {
+			runtime.log(
+				`Skipping duplicate NON_COMPLIANT report protocol=${finding.protocolAddress} oracleRef=${oracleRef} reason=${existingReason}`,
+			)
+		}
+
+		return isDuplicate
+	} catch (error) {
+		runtime.log(
+			`idempotency report read failed protocol=${finding.protocolAddress} oracleRef=${oracleRef}: ${toErrorMessage(error)}; continuing with submit`,
+		)
+		return false
+	}
+}
+
 const onCronTrigger = (runtime: Runtime<Config>, payload: CronPayload): string => {
 	if (!payload.scheduledExecutionTime) {
 		throw new Error('Scheduled execution time is required')
@@ -141,11 +286,94 @@ const onCronTrigger = (runtime: Runtime<Config>, payload: CronPayload): string =
 	}
 
 	const evmClient = new EVMClient(network.chainSelector.selector)
-	const txHashes = runtime.config.findings.map((finding, index) =>
-		submitFinding(runtime, evmClient, runtime.config, finding, index),
+	const hasAbiGetterTarget = runtime.config.targets.some(
+		(target) => target.adapter.type === 'abi-getter',
+	)
+	let discoverAbiGetterFeeds: ((protocolAddress: Address) => string[]) | undefined
+
+	if (hasAbiGetterTarget) {
+		discoverAbiGetterFeeds = (protocolAddress: Address): string[] =>
+			discoverAbiGetterFeedAddresses(protocolAddress, {
+				log: (message: string) => runtime.log(message),
+				runtime,
+				evmClient,
+			})
+	}
+
+	const discoveredFeeds = scanTargets(runtime.config, {
+		log: (message: string) => runtime.log(message),
+		discoverAbiGetterFeeds,
+	})
+
+	const registryAddress = resolveRegistryAddress(runtime, evmClient)
+	const targetStats: TargetRunStats[] = runtime.config.targets.map(() => ({
+		discoveredFeeds: 0,
+		nonCompliantFeeds: 0,
+		submittedTxHashes: [],
+		skippedDuplicateReports: 0,
+	}))
+
+	let compliantCount = 0
+	let unknownCount = 0
+
+	for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
+		const stats = targetStats[discoveredFeed.targetIndex]
+		if (stats) {
+			stats.discoveredFeeds += 1
+		}
+
+		const statusResult = getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress)
+		if (statusResult.status === 'COMPLIANT') {
+			compliantCount += 1
+			continue
+		}
+
+		if (statusResult.status === 'UNKNOWN') {
+			unknownCount += 1
+			continue
+		}
+
+		if (stats) {
+			stats.nonCompliantFeeds += 1
+		}
+
+		const finding: Finding = {
+			protocolAddress: discoveredFeed.protocolAddress,
+			feedAddress: discoveredFeed.feedAddress,
+			status: 'NON_COMPLIANT',
+			reason: statusResult.reason,
+		}
+
+		if (registryAddress && hasMatchingNonCompliantReport(runtime, evmClient, registryAddress, finding)) {
+			if (stats) {
+				stats.skippedDuplicateReports += 1
+			}
+			continue
+		}
+
+		const txHash = submitFinding(runtime, evmClient, runtime.config, finding, index)
+		if (stats) {
+			stats.submittedTxHashes.push(txHash)
+		}
+	}
+
+	for (const [index, target] of runtime.config.targets.entries()) {
+		const stats = targetStats[index]
+		runtime.log(
+			`targetIndex=${index} label=${target.label || '-'} protocol=${target.protocolAddress} discovered=${stats.discoveredFeeds} nonCompliant=${stats.nonCompliantFeeds} txHashes=[${stats.submittedTxHashes.join(',')}]`,
+		)
+	}
+
+	runtime.log(
+		`statusSummary discovered=${discoveredFeeds.length} nonCompliant=${targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0)} compliant=${compliantCount} unknown=${unknownCount} submitted=${targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0)}`,
 	)
 
-	return JSON.stringify({ findings: runtime.config.findings.length, txHashes })
+	return JSON.stringify({
+		discoveredFeeds: discoveredFeeds.length,
+		targetStats,
+		compliantCount,
+		unknownCount,
+	})
 }
 
 const initWorkflow = (config: Config) => {
