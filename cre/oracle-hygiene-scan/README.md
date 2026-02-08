@@ -7,9 +7,9 @@ Flow:
 1. Discover protocol/feed pairs from configured `targets` (`scanTargets`).
 2. Verify each discovered candidate feed with `isChainlinkAggregator(...)` before status lookup.
 3. Resolve each verified feed status via `getFeedStatus(chainId, feedAddress)`.
-4. Submit onchain reports only for `NON_COMPLIANT` feeds via existing receiver/report flow.
+4. Submit onchain reports for both `COMPLIANT` and `NON_COMPLIANT` feeds via existing receiver/report flow.
 
-`COMPLIANT` and `UNKNOWN` feeds are not submitted.
+`UNKNOWN` feeds are logged and skipped.
 
 ## Config shape
 
@@ -56,6 +56,8 @@ Notes:
 * Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
 * Submission payload format is unchanged (`reportCompliant` / `reportNonCompliant` calldata).
 * Optional idempotency read is applied before submit:
-  if current onchain report is already `NON_COMPLIANT` with the same reason, submit is skipped.
+  if current onchain report already matches the finding (`COMPLIANT`, or `NON_COMPLIANT` with same reason), submit is skipped.
+* Runtime logs include per-candidate discovery, verification result, classification (`status`, `reason`, `source`), skip reasons, and tx hash.
+* For supported testnets, tx logs include an explorer URL.
 * `cre/project.yaml` must point `staging-settings.experimental-chains[].forwarder` to a CRE forwarder contract.
 * For local Anvil simulation in this repo, use deployed `MockCREForwarder`.

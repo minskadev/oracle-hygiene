@@ -93,9 +93,15 @@ type TargetRunStats = {
 	discoveredCandidates: number
 	verifiedFeeds: number
 	skippedNonFeeds: number
+	compliantFeeds: number
+	unknownFeeds: number
 	nonCompliantFeeds: number
 	submittedTxHashes: string[]
 	skippedDuplicateReports: number
+}
+
+const TESTNET_EXPLORER_TX_BASE_URLS: Record<string, string> = {
+	'11155111': 'https://sepolia.etherscan.io/tx/',
 }
 
 const feedAddressToOracleRef = (feedAddress: Address): Hex => {
@@ -116,6 +122,14 @@ const toErrorMessage = (error: unknown): string => {
 	}
 
 	return String(error)
+}
+
+const resolveExplorerTxBaseUrl = (chainId: string, isTestnet: boolean): string | undefined => {
+	if (!isTestnet) {
+		return undefined
+	}
+
+	return TESTNET_EXPLORER_TX_BASE_URLS[chainId]
 }
 
 const createAggregatorVerifierClient = (
@@ -153,6 +167,7 @@ const submitFinding = (
 	config: Config,
 	finding: Finding,
 	index: number,
+	explorerTxBaseUrl?: string,
 ): string => {
 	const oracleRef = resolveOracleRef(finding)
 
@@ -193,8 +208,9 @@ const submitFinding = (
 	}
 
 	const txHash = bytesToHex(response.txHash || new Uint8Array(32))
+	const txUrl = explorerTxBaseUrl ? `${explorerTxBaseUrl}${txHash}` : undefined
 	runtime.log(
-		`Submitted finding ${index} status=${finding.status} protocol=${finding.protocolAddress} oracleRef=${oracleRef} txHash=${txHash}`,
+		`Submitted finding ${index} status=${finding.status} protocol=${finding.protocolAddress} oracleRef=${oracleRef} txHash=${txHash}${txUrl ? ` txUrl=${txUrl}` : ''}`,
 	)
 
 	return txHash
@@ -250,7 +266,7 @@ const resolveRegistryAddress = (
 	}
 }
 
-const hasMatchingNonCompliantReport = (
+const hasMatchingReport = (
 	runtime: Runtime<Config>,
 	evmClient: EVMClient,
 	registryAddress: Address,
@@ -284,11 +300,13 @@ const hasMatchingNonCompliantReport = (
 		const existingReason = report[3]
 
 		const isDuplicate =
-			existingStatus === 'NON_COMPLIANT' && existingReason === (finding.reason as string)
+			finding.status === 'COMPLIANT'
+				? existingStatus === 'COMPLIANT'
+				: existingStatus === 'NON_COMPLIANT' && existingReason === (finding.reason as string)
 
 		if (isDuplicate) {
 			runtime.log(
-				`Skipping duplicate NON_COMPLIANT report protocol=${finding.protocolAddress} oracleRef=${oracleRef} reason=${existingReason}`,
+				`Skipping duplicate ${finding.status} report protocol=${finding.protocolAddress} oracleRef=${oracleRef} existingStatus=${existingStatus} existingReason=${existingReason || '-'}`,
 			)
 		}
 
@@ -319,6 +337,14 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 	}
 
 	const evmClient = new EVMClient(network.chainSelector.selector)
+	const explorerTxBaseUrl = resolveExplorerTxBaseUrl(network.chainId, runtime.config.evm.isTestnet)
+	if (runtime.config.evm.isTestnet) {
+		runtime.log(
+			explorerTxBaseUrl
+				? `txExplorer configured chainId=${network.chainId} txBaseUrl=${explorerTxBaseUrl}`
+				: `txExplorer unavailable chainId=${network.chainId}`,
+		)
+	}
 	const hasAbiGetterTarget = runtime.config.targets.some(
 		(target) => target.adapter.type === 'abi-getter',
 	)
@@ -345,6 +371,8 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 		discoveredCandidates: 0,
 		verifiedFeeds: 0,
 		skippedNonFeeds: 0,
+		compliantFeeds: 0,
+		unknownFeeds: 0,
 		nonCompliantFeeds: 0,
 		submittedTxHashes: [],
 		skippedDuplicateReports: 0,
@@ -355,6 +383,9 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 
 	for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
 		const stats = targetStats[discoveredFeed.targetIndex]
+		runtime.log(
+			`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
+		)
 		if (stats) {
 			stats.discoveredCandidates += 1
 		}
@@ -371,6 +402,10 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 				)
 				continue
 			}
+
+			runtime.log(
+				`feedVerification passed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} result=aggregatorV3`,
+			)
 		} else {
 			runtime.log(
 				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false`,
@@ -382,35 +417,54 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 		}
 
 		const statusResult = getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress)
-		if (statusResult.status === 'COMPLIANT') {
-			compliantCount += 1
-			continue
-		}
+		runtime.log(
+			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} reason=${statusResult.reason} source=${statusResult.source}`,
+		)
 
 		if (statusResult.status === 'UNKNOWN') {
 			unknownCount += 1
+			if (stats) {
+				stats.unknownFeeds += 1
+			}
+			runtime.log(
+				`feedClassification skipped protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=status=UNKNOWN`,
+			)
 			continue
 		}
 
-		if (stats) {
-			stats.nonCompliantFeeds += 1
+		let finding: Finding
+		if (statusResult.status === 'COMPLIANT') {
+			compliantCount += 1
+			if (stats) {
+				stats.compliantFeeds += 1
+			}
+
+			finding = {
+				protocolAddress: discoveredFeed.protocolAddress,
+				feedAddress: discoveredFeed.feedAddress,
+				status: 'COMPLIANT',
+			}
+		} else {
+			if (stats) {
+				stats.nonCompliantFeeds += 1
+			}
+
+			finding = {
+				protocolAddress: discoveredFeed.protocolAddress,
+				feedAddress: discoveredFeed.feedAddress,
+				status: 'NON_COMPLIANT',
+				reason: statusResult.reason,
+			}
 		}
 
-		const finding: Finding = {
-			protocolAddress: discoveredFeed.protocolAddress,
-			feedAddress: discoveredFeed.feedAddress,
-			status: 'NON_COMPLIANT',
-			reason: statusResult.reason,
-		}
-
-		if (registryAddress && hasMatchingNonCompliantReport(runtime, evmClient, registryAddress, finding)) {
+		if (registryAddress && hasMatchingReport(runtime, evmClient, registryAddress, finding)) {
 			if (stats) {
 				stats.skippedDuplicateReports += 1
 			}
 			continue
 		}
 
-		const txHash = submitFinding(runtime, evmClient, runtime.config, finding, index)
+		const txHash = submitFinding(runtime, evmClient, runtime.config, finding, index, explorerTxBaseUrl)
 		if (stats) {
 			stats.submittedTxHashes.push(txHash)
 		}
@@ -419,12 +473,12 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 	for (const [index, target] of runtime.config.targets.entries()) {
 		const stats = targetStats[index]
 		runtime.log(
-			`targetIndex=${index} label=${target.label || '-'} protocol=${target.protocolAddress} discoveredCandidates=${stats.discoveredCandidates} verifiedFeeds=${stats.verifiedFeeds} skippedNonFeeds=${stats.skippedNonFeeds} nonCompliant=${stats.nonCompliantFeeds} txHashes=[${stats.submittedTxHashes.join(',')}]`,
+			`targetIndex=${index} label=${target.label || '-'} protocol=${target.protocolAddress} discoveredCandidates=${stats.discoveredCandidates} verifiedFeeds=${stats.verifiedFeeds} skippedNonFeeds=${stats.skippedNonFeeds} compliant=${stats.compliantFeeds} unknown=${stats.unknownFeeds} nonCompliant=${stats.nonCompliantFeeds} skippedDuplicateReports=${stats.skippedDuplicateReports} txHashes=[${stats.submittedTxHashes.join(',')}]`,
 		)
 	}
 
 	runtime.log(
-		`statusSummary discoveredCandidates=${discoveredFeeds.length} verifiedFeeds=${targetStats.reduce((sum, stats) => sum + stats.verifiedFeeds, 0)} skippedNonFeeds=${targetStats.reduce((sum, stats) => sum + stats.skippedNonFeeds, 0)} nonCompliant=${targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0)} compliant=${compliantCount} unknown=${unknownCount} submitted=${targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0)}`,
+		`statusSummary discoveredCandidates=${discoveredFeeds.length} verifiedFeeds=${targetStats.reduce((sum, stats) => sum + stats.verifiedFeeds, 0)} skippedNonFeeds=${targetStats.reduce((sum, stats) => sum + stats.skippedNonFeeds, 0)} nonCompliant=${targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0)} compliant=${compliantCount} unknown=${unknownCount} skippedDuplicateReports=${targetStats.reduce((sum, stats) => sum + stats.skippedDuplicateReports, 0)} submitted=${targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0)}`,
 	)
 
 	return JSON.stringify({
