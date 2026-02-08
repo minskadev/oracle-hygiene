@@ -26,6 +26,7 @@ import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
 import { discoverAbiGetterFeedAddresses } from './discovery/abiGetter'
 import { getFeedStatus } from './feedStatus/source'
 import { scanTargets } from './scan'
+import { isChainlinkAggregator, type AggregatorReadClient } from './verify/aggregator'
 
 const addressSchema = z.string().refine((value) => isAddress(value), {
 	message: 'Invalid address',
@@ -75,6 +76,7 @@ const findingSchema = z
 
 const configSchema = z.object({
 	schedule: z.string(),
+	verifyFeeds: z.boolean().optional(),
 	evm: z.object({
 		chainSelectorName: z.string(),
 		isTestnet: z.boolean(),
@@ -88,7 +90,9 @@ type Config = z.infer<typeof configSchema>
 type Finding = z.infer<typeof findingSchema>
 type ReportStatus = 'UNKNOWN' | 'COMPLIANT' | 'NON_COMPLIANT'
 type TargetRunStats = {
-	discoveredFeeds: number
+	discoveredCandidates: number
+	verifiedFeeds: number
+	skippedNonFeeds: number
 	nonCompliantFeeds: number
 	submittedTxHashes: string[]
 	skippedDuplicateReports: number
@@ -112,6 +116,35 @@ const toErrorMessage = (error: unknown): string => {
 	}
 
 	return String(error)
+}
+
+const createAggregatorVerifierClient = (
+	runtime: Runtime<Config>,
+	evmClient: EVMClient,
+): AggregatorReadClient => {
+	return {
+		readContract: ({ address, abi, functionName }) => {
+			const callData = encodeFunctionData({
+				abi,
+				functionName,
+			})
+
+			const response = evmClient.callContract(runtime, {
+				call: encodeCallMsg({
+					from: zeroAddress,
+					to: address,
+					data: callData,
+				}),
+				blockNumber: LATEST_BLOCK_NUMBER,
+			})
+
+			return decodeFunctionResult({
+				abi,
+				functionName,
+				data: bytesToHex(response.result().data),
+			})
+		},
+	}
 }
 
 const submitFinding = (
@@ -268,7 +301,7 @@ const hasMatchingNonCompliantReport = (
 	}
 }
 
-const onCronTrigger = (runtime: Runtime<Config>, payload: CronPayload): string => {
+const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Promise<string> => {
 	if (!payload.scheduledExecutionTime) {
 		throw new Error('Scheduled execution time is required')
 	}
@@ -305,9 +338,13 @@ const onCronTrigger = (runtime: Runtime<Config>, payload: CronPayload): string =
 		discoverAbiGetterFeeds,
 	})
 
+	const verifierClient = createAggregatorVerifierClient(runtime, evmClient)
+	const shouldVerifyFeeds = runtime.config.verifyFeeds ?? true
 	const registryAddress = resolveRegistryAddress(runtime, evmClient)
 	const targetStats: TargetRunStats[] = runtime.config.targets.map(() => ({
-		discoveredFeeds: 0,
+		discoveredCandidates: 0,
+		verifiedFeeds: 0,
+		skippedNonFeeds: 0,
 		nonCompliantFeeds: 0,
 		submittedTxHashes: [],
 		skippedDuplicateReports: 0,
@@ -319,7 +356,29 @@ const onCronTrigger = (runtime: Runtime<Config>, payload: CronPayload): string =
 	for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
 		const stats = targetStats[discoveredFeed.targetIndex]
 		if (stats) {
-			stats.discoveredFeeds += 1
+			stats.discoveredCandidates += 1
+		}
+
+		if (shouldVerifyFeeds) {
+			const verification = await isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress)
+			if (!verification.ok) {
+				if (stats) {
+					stats.skippedNonFeeds += 1
+				}
+
+				runtime.log(
+					`feedVerification skipped protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason || 'unknown'}`,
+				)
+				continue
+			}
+		} else {
+			runtime.log(
+				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false`,
+			)
+		}
+
+		if (stats) {
+			stats.verifiedFeeds += 1
 		}
 
 		const statusResult = getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress)
@@ -360,16 +419,16 @@ const onCronTrigger = (runtime: Runtime<Config>, payload: CronPayload): string =
 	for (const [index, target] of runtime.config.targets.entries()) {
 		const stats = targetStats[index]
 		runtime.log(
-			`targetIndex=${index} label=${target.label || '-'} protocol=${target.protocolAddress} discovered=${stats.discoveredFeeds} nonCompliant=${stats.nonCompliantFeeds} txHashes=[${stats.submittedTxHashes.join(',')}]`,
+			`targetIndex=${index} label=${target.label || '-'} protocol=${target.protocolAddress} discoveredCandidates=${stats.discoveredCandidates} verifiedFeeds=${stats.verifiedFeeds} skippedNonFeeds=${stats.skippedNonFeeds} nonCompliant=${stats.nonCompliantFeeds} txHashes=[${stats.submittedTxHashes.join(',')}]`,
 		)
 	}
 
 	runtime.log(
-		`statusSummary discovered=${discoveredFeeds.length} nonCompliant=${targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0)} compliant=${compliantCount} unknown=${unknownCount} submitted=${targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0)}`,
+		`statusSummary discoveredCandidates=${discoveredFeeds.length} verifiedFeeds=${targetStats.reduce((sum, stats) => sum + stats.verifiedFeeds, 0)} skippedNonFeeds=${targetStats.reduce((sum, stats) => sum + stats.skippedNonFeeds, 0)} nonCompliant=${targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0)} compliant=${compliantCount} unknown=${unknownCount} submitted=${targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0)}`,
 	)
 
 	return JSON.stringify({
-		discoveredFeeds: discoveredFeeds.length,
+		discoveredCandidates: discoveredFeeds.length,
 		targetStats,
 		compliantCount,
 		unknownCount,
