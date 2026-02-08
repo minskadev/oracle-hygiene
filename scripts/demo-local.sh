@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOCAL_RPC_URL="${LOCAL_RPC_URL:-http://127.0.0.1:8545}"
+LOCAL_CHAIN_SELECTOR="7759470850252068959"
+DEMO_FEED_ADDRESS="0x3333333333333333333333333333333333333333"
+ANVIL_DEFAULT_PRIVATE_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+
+PROJECT_YAML="${ROOT_DIR}/cre/project.yaml"
+WORKFLOW_CONFIG="${ROOT_DIR}/cre/oracle-hygiene-scan/config.staging.json"
+
+ANVIL_STARTED_BY_SCRIPT=0
+ANVIL_PID=""
+PROJECT_BACKUP=""
+CONFIG_BACKUP=""
+DEPLOY_LOG_FILE=""
+CRE_ENV_FILE=""
+CRE_OUTPUT_FILE=""
+
+log() {
+  echo "[demo-local] $*"
+}
+
+cleanup() {
+  if [[ -n "${PROJECT_BACKUP}" && -f "${PROJECT_BACKUP}" ]]; then
+    cp "${PROJECT_BACKUP}" "${PROJECT_YAML}" || true
+  fi
+  if [[ -n "${CONFIG_BACKUP}" && -f "${CONFIG_BACKUP}" ]]; then
+    cp "${CONFIG_BACKUP}" "${WORKFLOW_CONFIG}" || true
+  fi
+  if [[ "${ANVIL_STARTED_BY_SCRIPT}" -eq 1 && -n "${ANVIL_PID}" ]]; then
+    kill "${ANVIL_PID}" >/dev/null 2>&1 || true
+  fi
+  rm -f "${PROJECT_BACKUP}" "${CONFIG_BACKUP}" "${DEPLOY_LOG_FILE}" "${CRE_ENV_FILE}" "${CRE_OUTPUT_FILE}" || true
+}
+
+trap cleanup EXIT
+
+require_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "Missing required command: $1" >&2
+    exit 1
+  fi
+}
+
+extract_address() {
+  local key="$1"
+  grep -Eo "${key}=0x[0-9a-fA-F]{40}" "${DEPLOY_LOG_FILE}" | tail -n 1 | cut -d "=" -f 2
+}
+
+require_cmd forge
+require_cmd cast
+require_cmd cre
+require_cmd anvil
+
+PROJECT_BACKUP="$(mktemp /tmp/oracle-hygiene-project.XXXXXX.yaml)"
+CONFIG_BACKUP="$(mktemp /tmp/oracle-hygiene-config.XXXXXX.json)"
+DEPLOY_LOG_FILE="$(mktemp /tmp/oracle-hygiene-deploy-log.XXXXXX.log)"
+CRE_ENV_FILE="$(mktemp /tmp/oracle-hygiene-cre-env.XXXXXX)"
+CRE_OUTPUT_FILE="$(mktemp /tmp/oracle-hygiene-cre-output.XXXXXX.log)"
+
+cp "${PROJECT_YAML}" "${PROJECT_BACKUP}"
+cp "${WORKFLOW_CONFIG}" "${CONFIG_BACKUP}"
+
+if cast chain-id --rpc-url "${LOCAL_RPC_URL}" >/dev/null 2>&1; then
+  log "Anvil is already running at ${LOCAL_RPC_URL}."
+else
+  case "${LOCAL_RPC_URL}" in
+    http://127.0.0.1:8545|http://localhost:8545)
+      log "Anvil not detected on ${LOCAL_RPC_URL}; starting a local instance."
+      anvil --host 127.0.0.1 --port 8545 >/tmp/oracle-hygiene-anvil.log 2>&1 &
+      ANVIL_PID="$!"
+      ANVIL_STARTED_BY_SCRIPT=1
+
+      for _ in $(seq 1 30); do
+        if cast chain-id --rpc-url "${LOCAL_RPC_URL}" >/dev/null 2>&1; then
+          break
+        fi
+        sleep 1
+      done
+
+      if ! cast chain-id --rpc-url "${LOCAL_RPC_URL}" >/dev/null 2>&1; then
+        echo "Failed to start Anvil. Check /tmp/oracle-hygiene-anvil.log." >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "No RPC detected at ${LOCAL_RPC_URL}. Start your local node and rerun." >&2
+      exit 1
+      ;;
+  esac
+fi
+
+LOCAL_DEPLOY_PRIVATE_KEY="${LOCAL_PRIVATE_KEY:-${ANVIL_DEFAULT_PRIVATE_KEY}}"
+CRE_PRIVATE_KEY_RAW="${CRE_ETH_PRIVATE_KEY:-${LOCAL_DEPLOY_PRIVATE_KEY}}"
+CRE_PRIVATE_KEY_HEX="${CRE_PRIVATE_KEY_RAW#0x}"
+
+if [[ ! "${CRE_PRIVATE_KEY_HEX}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  echo "CRE signer key must be 64 hex chars (with or without 0x)." >&2
+  exit 1
+fi
+
+cat > "${CRE_ENV_FILE}" <<EOF
+CRE_ETH_PRIVATE_KEY=${CRE_PRIVATE_KEY_HEX}
+EOF
+
+log "Deploying OracleRegistry + OracleRegistryReceiver + MockCREForwarder + DemoLendingProtocol."
+LOCAL_PRIVATE_KEY="${LOCAL_DEPLOY_PRIVATE_KEY}" \
+ALLOWLIST_RECEIVER=true \
+forge script script/DeployLocalDemoStack.s.sol:DeployLocalDemoStack \
+  --rpc-url "${LOCAL_RPC_URL}" \
+  --broadcast | tee "${DEPLOY_LOG_FILE}"
+
+ORACLE_REGISTRY="$(extract_address DEMO_ORACLE_REGISTRY)"
+ORACLE_REGISTRY_RECEIVER="$(extract_address DEMO_ORACLE_REGISTRY_RECEIVER)"
+MOCK_CRE_FORWARDER="$(extract_address DEMO_MOCK_CRE_FORWARDER)"
+DEMO_LENDING_PROTOCOL="$(extract_address DEMO_LENDING_PROTOCOL)"
+
+if [[ -z "${ORACLE_REGISTRY}" || -z "${ORACLE_REGISTRY_RECEIVER}" || -z "${MOCK_CRE_FORWARDER}" || -z "${DEMO_LENDING_PROTOCOL}" ]]; then
+  echo "Failed to parse deployment outputs from ${DEPLOY_LOG_FILE}." >&2
+  exit 1
+fi
+
+if ! awk -v forwarder="${MOCK_CRE_FORWARDER}" '
+  BEGIN {
+    in_staging = 0
+    replaced = 0
+  }
+  {
+    if ($0 ~ /^staging-settings:/) {
+      in_staging = 1
+    } else if ($0 ~ /^[^[:space:]]/ && $0 !~ /^staging-settings:/) {
+      in_staging = 0
+    }
+
+    if (in_staging && !replaced && $0 ~ /^[[:space:]]*forwarder:[[:space:]]*"/) {
+      sub(/forwarder:[[:space:]]*"[^"]*"/, "forwarder: \"" forwarder "\"")
+      replaced = 1
+    }
+
+    print
+  }
+  END {
+    if (!replaced) {
+      exit 1
+    }
+  }
+' "${PROJECT_BACKUP}" > "${PROJECT_YAML}"; then
+  echo "Failed to update staging forwarder in ${PROJECT_YAML}." >&2
+  exit 1
+fi
+
+cat > "${WORKFLOW_CONFIG}" <<EOF
+{
+  "schedule": "*/30 * * * * *",
+  "evm": {
+    "chainSelectorName": "anvil-devnet",
+    "isTestnet": true,
+    "reportReceiverAddress": "${ORACLE_REGISTRY_RECEIVER}",
+    "gasLimit": "800000"
+  },
+  "targets": [
+    {
+      "chainId": "${LOCAL_CHAIN_SELECTOR}",
+      "protocolAddress": "${DEMO_LENDING_PROTOCOL}",
+      "label": "anvil-d1-demo-protocol",
+      "adapter": {
+        "type": "abi-getter"
+      }
+    }
+  ]
+}
+EOF
+
+START_BLOCK="$(cast block-number --rpc-url "${LOCAL_RPC_URL}")"
+
+log "Running CRE workflow once."
+cre -R "${ROOT_DIR}/cre" -e "${CRE_ENV_FILE}" -T staging-settings workflow simulate "${ROOT_DIR}/cre/oracle-hygiene-scan" \
+  --broadcast \
+  --non-interactive \
+  --trigger-index 0 | tee "${CRE_OUTPUT_FILE}"
+
+mapfile -t TX_HASHES < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "${CRE_OUTPUT_FILE}" | sed 's/txHash=//' | awk '!seen[$0]++')
+if [[ "${#TX_HASHES[@]}" -eq 0 ]]; then
+  echo "No submission tx hashes found in CRE output." >&2
+  exit 1
+fi
+
+echo
+echo "DemoLendingProtocol address: ${DEMO_LENDING_PROTOCOL}"
+echo "OracleRegistry address: ${ORACLE_REGISTRY}"
+echo "Submission tx hashes:"
+for tx_hash in "${TX_HASHES[@]}"; do
+  echo "  ${tx_hash}"
+done
+echo "Next steps: Start dashboard and load reports for protocol ${DEMO_LENDING_PROTOCOL}"
+echo "Checked blocks: ${START_BLOCK} -> latest"

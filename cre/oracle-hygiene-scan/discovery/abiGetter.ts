@@ -2,7 +2,7 @@ import {
 	bytesToHex,
 	type EVMClient,
 	encodeCallMsg,
-	LAST_FINALIZED_BLOCK_NUMBER,
+	LATEST_BLOCK_NUMBER,
 	type Runtime,
 } from '@chainlink/cre-sdk'
 import { decodeFunctionResult, encodeFunctionData, type Abi, type Address, zeroAddress } from 'viem'
@@ -61,7 +61,7 @@ const createOnchainCaller = (deps: AbiGetterDeps): AbiGetterCall | undefined => 
 				to: protocolAddress,
 				data: callData,
 			}),
-			blockNumber: LAST_FINALIZED_BLOCK_NUMBER,
+			blockNumber: LATEST_BLOCK_NUMBER,
 		})
 		const decoded = decodeFunctionResult({
 			abi,

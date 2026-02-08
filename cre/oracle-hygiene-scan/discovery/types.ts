@@ -23,8 +23,10 @@ export type AbiGetterAdapterConfig = {
 
 export type AdapterConfig = StaticAdapterConfig | AbiGetterAdapterConfig
 
+export type ChainReference = number | string
+
 export type TargetConfig = {
-	chainId: number
+	chainId: ChainReference
 	protocolAddress: string
 	label?: string
 	adapter: AdapterConfig
@@ -36,7 +38,7 @@ export type ScanConfig = {
 
 export type DiscoveredFeed = {
 	targetIndex: number
-	chainId: number
+	chainId: ChainReference
 	protocolAddress: Address
 	feedAddress: Address
 	label?: string

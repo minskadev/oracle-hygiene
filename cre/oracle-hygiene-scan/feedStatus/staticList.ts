@@ -1,6 +1,7 @@
 import { isAddress } from 'viem'
 import { z } from 'zod'
 import feedList31337 from '../../data/feeds/31337.json'
+import feedList7759470850252068959 from '../../data/feeds/7759470850252068959.json'
 
 const addressSchema = z.string().refine((value) => isAddress(value, { strict: false }), {
 	message: 'Invalid address',
@@ -28,11 +29,17 @@ type ResolvedStaticStatus = {
 	reason: string
 }
 
-const bundledFeedLists: Record<number, unknown> = {
-	31337: feedList31337,
+export type ChainReference = number | string
+
+const bundledFeedLists: Record<string, unknown> = {
+	'31337': feedList31337,
+	'7759470850252068959': feedList7759470850252068959,
 }
 
-const statusListCache = new Map<number, StaticFeedList>()
+const statusListCache = new Map<string, StaticFeedList>()
+
+const normalizeChainReference = (chainReference: ChainReference): string =>
+	String(chainReference).trim()
 
 const normalizeList = (list: StaticFeedList): StaticFeedList => {
 	return {
@@ -49,30 +56,31 @@ const normalizeList = (list: StaticFeedList): StaticFeedList => {
 
 const emptyFeedList: StaticFeedList = { deprecated: [], recommended: [] }
 
-const loadStaticFeedList = (chainId: number): StaticFeedList => {
-	const cached = statusListCache.get(chainId)
+const loadStaticFeedList = (chainReference: ChainReference): StaticFeedList => {
+	const chainKey = normalizeChainReference(chainReference)
+	const cached = statusListCache.get(chainKey)
 	if (cached) {
 		return cached
 	}
 
-	const bundled = bundledFeedLists[chainId]
+	const bundled = bundledFeedLists[chainKey]
 	if (!bundled) {
-		statusListCache.set(chainId, emptyFeedList)
+		statusListCache.set(chainKey, emptyFeedList)
 		return emptyFeedList
 	}
 
 	const validated = staticFeedListSchema.parse(bundled)
 	const normalized = normalizeList(validated)
 
-	statusListCache.set(chainId, normalized)
+	statusListCache.set(chainKey, normalized)
 	return normalized
 }
 
 export const resolveStaticFeedStatus = (
-	chainId: number,
+	chainReference: ChainReference,
 	normalizedFeedAddress: string,
 ): ResolvedStaticStatus | null => {
-	const feedList = loadStaticFeedList(chainId)
+	const feedList = loadStaticFeedList(chainReference)
 
 	const deprecatedMatch = feedList.deprecated.find((entry) => entry.address === normalizedFeedAddress)
 	if (deprecatedMatch) {
