@@ -24,17 +24,10 @@ contract OracleRegistry {
     event ReporterUpdated(address indexed reporter, bool isAllowed);
     event OracleCompliant(address indexed protocol, bytes32 indexed oracleRef, address indexed reporter);
     event OracleNonCompliant(
-        address indexed protocol,
-        bytes32 indexed oracleRef,
-        address indexed reporter,
-        string reason
+        address indexed protocol, bytes32 indexed oracleRef, address indexed reporter, string reason
     );
     event OracleStatusUpdated(
-        address indexed protocol,
-        bytes32 indexed oracleRef,
-        RiskStatus status,
-        address indexed reporter,
-        string reason
+        address indexed protocol, bytes32 indexed oracleRef, RiskStatus status, address indexed reporter, string reason
     );
 
     error Unauthorized();
@@ -85,10 +78,7 @@ contract OracleRegistry {
         if (oracleRef == bytes32(0)) revert ZeroOracleRef();
 
         reports[protocol][oracleRef] = Report({
-            status: RiskStatus.COMPLIANT,
-            updatedAt: uint64(block.timestamp),
-            reporter: msg.sender,
-            reason: ""
+            status: RiskStatus.COMPLIANT, updatedAt: uint64(block.timestamp), reporter: msg.sender, reason: ""
         });
 
         emit OracleCompliant(protocol, oracleRef, msg.sender);
@@ -101,10 +91,7 @@ contract OracleRegistry {
         if (bytes(reason).length == 0) revert EmptyReason();
 
         reports[protocol][oracleRef] = Report({
-            status: RiskStatus.NON_COMPLIANT,
-            updatedAt: uint64(block.timestamp),
-            reporter: msg.sender,
-            reason: reason
+            status: RiskStatus.NON_COMPLIANT, updatedAt: uint64(block.timestamp), reporter: msg.sender, reason: reason
         });
 
         emit OracleNonCompliant(protocol, oracleRef, msg.sender, reason);

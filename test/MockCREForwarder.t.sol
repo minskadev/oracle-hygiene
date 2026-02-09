@@ -28,13 +28,15 @@ contract MockCREForwarderTest is Test {
 
     function testDispatchForwardNonCompliant() public {
         bytes memory metadata = hex"01020304";
-        bytes memory payload = abi.encodeCall(OracleRegistry.reportNonCompliant, (protocol, oracleRef, "DEPRECATED_FEED"));
+        bytes memory payload =
+            abi.encodeCall(OracleRegistry.reportNonCompliant, (protocol, oracleRef, "DEPRECATED_FEED"));
         bytes memory wrappedReport = bytes.concat(metadata, payload);
 
         vm.prank(makeAddr("workflowEngine"));
         forwarder.dispatch(address(receiver), wrappedReport, hex"11");
 
-        (OracleRegistry.RiskStatus status,, address reporter, string memory reason) = registry.reports(protocol, oracleRef);
+        (OracleRegistry.RiskStatus status,, address reporter, string memory reason) =
+            registry.reports(protocol, oracleRef);
         assertEq(uint256(status), uint256(OracleRegistry.RiskStatus.NON_COMPLIANT));
         assertEq(reporter, address(receiver));
         assertEq(reason, "DEPRECATED_FEED");
@@ -45,9 +47,8 @@ contract MockCREForwarderTest is Test {
         bytes memory payload = abi.encodeCall(OracleRegistry.reportCompliant, (protocol, oracleRef));
         bytes memory wrappedReport = bytes.concat(metadata, payload);
 
-        bytes memory callData = abi.encodeWithSelector(
-            CRE_SIMULATOR_SELECTOR, address(receiver), wrappedReport, hex"1122"
-        );
+        bytes memory callData =
+            abi.encodeWithSelector(CRE_SIMULATOR_SELECTOR, address(receiver), wrappedReport, hex"1122");
 
         vm.prank(makeAddr("workflowEngine"));
         (bool success,) = address(forwarder).call(callData);
