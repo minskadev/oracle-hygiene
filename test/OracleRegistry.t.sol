@@ -7,10 +7,7 @@ import {OracleRegistry} from "../src/OracleRegistry.sol";
 contract OracleRegistryTest is Test {
     event OracleCompliant(address indexed protocol, bytes32 indexed oracleRef, address indexed reporter);
     event OracleNonCompliant(
-        address indexed protocol,
-        bytes32 indexed oracleRef,
-        address indexed reporter,
-        string reason
+        address indexed protocol, bytes32 indexed oracleRef, address indexed reporter, string reason
     );
 
     OracleRegistry internal registry;

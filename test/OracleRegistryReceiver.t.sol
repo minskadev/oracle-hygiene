@@ -47,7 +47,8 @@ contract OracleRegistryReceiverTest is Test {
         vm.prank(trustedCaller);
         receiver.onReport("", reportData);
 
-        (OracleRegistry.RiskStatus status,, address reporter, string memory reason) = registry.reports(protocol, oracleRef);
+        (OracleRegistry.RiskStatus status,, address reporter, string memory reason) =
+            registry.reports(protocol, oracleRef);
 
         assertEq(uint256(status), uint256(OracleRegistry.RiskStatus.NON_COMPLIANT));
         assertEq(reporter, address(receiver));
@@ -58,7 +59,9 @@ contract OracleRegistryReceiverTest is Test {
         bytes memory reportData = abi.encodeCall(OracleRegistry.reportCompliant, (protocol, oracleRef));
 
         vm.prank(makeAddr("attacker"));
-        vm.expectRevert(abi.encodeWithSelector(OracleRegistryReceiver.UnauthorizedCaller.selector, makeAddr("attacker")));
+        vm.expectRevert(
+            abi.encodeWithSelector(OracleRegistryReceiver.UnauthorizedCaller.selector, makeAddr("attacker"))
+        );
         receiver.onReport("", reportData);
     }
 }
