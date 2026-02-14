@@ -255,12 +255,16 @@ if [[ "${#TX_HASHES[@]}" -eq 0 ]]; then
   exit 1
 fi
 
+DASHBOARD_URL="http://${DASHBOARD_HOST}:${DASHBOARD_PORT}"
+DASHBOARD_SHARE_LINK="${DASHBOARD_URL}/?network=local&protocol=${DEMO_LENDING_PROTOCOL}"
+
 echo
-echo "DemoLendingProtocol address: ${DEMO_LENDING_PROTOCOL}"
-echo "OracleRegistry address: ${ORACLE_REGISTRY}"
-echo "Submission tx hashes:"
+echo "DEMO_PROTOCOL=${DEMO_LENDING_PROTOCOL}"
+echo "ORACLE_REGISTRY=${ORACLE_REGISTRY}"
+echo "ORACLE_REGISTRY_RECEIVER=${ORACLE_REGISTRY_RECEIVER}"
+echo "MOCK_CRE_FORWARDER=${MOCK_CRE_FORWARDER}"
 for tx_hash in "${TX_HASHES[@]}"; do
-  echo "  ${tx_hash}"
+  echo "TX_HASH=${tx_hash}"
 done
 if is_truthy "${DEMO_START_DASHBOARD}"; then
   SHOULD_START_DASHBOARD=1
@@ -341,13 +345,15 @@ if is_truthy "${DEMO_START_DASHBOARD}"; then
       exit 1
     fi
     write_dashboard_meta "${DASHBOARD_PID}"
-
-    echo "Dashboard URL: http://${DASHBOARD_HOST}:${DASHBOARD_PORT}"
-    echo "Dashboard PID: ${DASHBOARD_PID}"
-    echo "Dashboard logs: ${DASHBOARD_LOG_FILE}"
+    echo "DASHBOARD_PID=${DASHBOARD_PID}"
+    echo "DASHBOARD_LOGS=${DASHBOARD_LOG_FILE}"
   fi
-  echo "Next steps: Open http://${DASHBOARD_HOST}:${DASHBOARD_PORT} and load reports for protocol ${DEMO_LENDING_PROTOCOL}"
+  echo "DASHBOARD_URL=${DASHBOARD_URL}"
+  echo "DASHBOARD_SHARE_LINK=${DASHBOARD_SHARE_LINK}"
+  echo "NEXT_STEPS=Open ${DASHBOARD_URL} and load reports for protocol ${DEMO_LENDING_PROTOCOL}"
 else
-  echo "Next steps: Start dashboard and load reports for protocol ${DEMO_LENDING_PROTOCOL}"
+  echo "DASHBOARD_URL=${DASHBOARD_URL}"
+  echo "DASHBOARD_SHARE_LINK=${DASHBOARD_SHARE_LINK}"
+  echo "NEXT_STEPS=Start dashboard, then open ${DASHBOARD_SHARE_LINK}"
 fi
-echo "Checked blocks: ${START_BLOCK} -> latest"
+echo "CHECKED_BLOCKS=${START_BLOCK}->latest"

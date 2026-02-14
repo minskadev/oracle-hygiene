@@ -1,36 +1,53 @@
 # Judging Notes
 
 ## One-liner
-A CRE-powered oracle hygiene monitor that detects deprecated / unsafe Chainlink feed usage and emits onchain compliance signals.
+A CRE-powered oracle hygiene monitor that detects deprecated/unsafe Chainlink feed usage and writes machine-readable compliance signals onchain.
+
+## Judge Runbook (3-5 minutes)
+
+1. Run the one-command local demo:
+
+```bash
+./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
+```
+
+2. Show the checklist output for judges:
+
+```bash
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+```
+
+3. Open `DASHBOARD_SHARE_LINK` and click `Load reports`.
+
+4. Point to at least one `TX_HASH` and verify the report row appears for `DEMO_PROTOCOL`.
 
 ## What it does
-- Accepts a protocol address + chain
-- Determines which Chainlink feeds the protocol uses (demo supports a defined interface / mapping)
-- Checks feed status (deprecated / recommended / unknown)
-- If non-compliant, writes to an onchain registry and emits:
-  - `OracleNonCompliant(protocol, oracleRef, reporter, reason)`
-- Stores the latest report at `reports[protocol][oracleRef]`:
-  - `status`
-  - `updatedAt`
-  - `reporter`
-  - `reason`
+
+- Scans configured workflow `targets` to discover protocol feed usage.
+- Classifies each feed as `COMPLIANT`, `NON_COMPLIANT`, or `UNKNOWN`.
+- Submits onchain reports through `OracleRegistryReceiver` into `OracleRegistry`.
+- Emits `OracleStatusUpdated` for dashboard/indexer consumption.
 
 ## Why it matters
-Protocols often forget to update oracle integrations. Deprecated feeds create hidden risk that is hard to detect until after an incident. This tool makes oracle hygiene visible and actionable.
+Protocols often ship and forget oracle integrations. This creates hidden risk when feeds are deprecated or no longer recommended. Oracle Hygiene turns that into visible, auditable state.
 
 ## Why CRE
-CRE is used as the workflow layer to:
-- automate recurring scanning
-- standardize reporting across protocols and chains
-- optionally trigger predefined responses (alerts, registry updates)
 
-## What to look at in the repo
-- `/docs` for problem + architecture + demo flow
-- `/src/OracleRegistry.sol` for onchain signal primitives
-- `/cre/oracle-hygiene-scan/main.ts` for monitoring logic
-- `/dashboard` (if included) for user-facing report
+- Scheduled and repeatable scans.
+- Standardized cross-chain reporting flow.
+- Easy handoff from detection -> onchain signal -> dashboard view.
+
+## Repo pointers
+
+- `docs/deployment.md` for local + Sepolia runbook and troubleshooting.
+- `docs/demo-flow.md` for presenter talk track.
+- `src/OracleRegistry.sol` for onchain report storage/events.
+- `src/OracleRegistryReceiver.sol` for CRE report receiver.
+- `cre/oracle-hygiene-scan/main.ts` for workflow logic.
+- `apps/dashboard` for report visualization.
 
 ## Demo success criteria
-- Running the workflow produces a non-compliance finding
-- The workflow emits an onchain event through OracleRegistry
-- The finding is visible via logs or a dashboard
+
+- Workflow run produces at least one non-compliance report tx.
+- `OracleRegistry` has an updated report for the demo protocol.
+- Dashboard can load and display that report from chain events.
