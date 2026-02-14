@@ -54,6 +54,11 @@ describe('isChainlinkAggregator', () => {
 
 		expect(result).toEqual({
 			ok: true,
+			latestRoundData: {
+				roundId: 17n,
+				updatedAt: 1700000012n,
+				answeredInRound: 17n,
+			},
 		})
 	})
 })

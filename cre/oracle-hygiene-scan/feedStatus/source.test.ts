@@ -4,13 +4,20 @@ import { getFeedStatus } from './source'
 describe('getFeedStatus', () => {
 	const localChainSelector = '7759470850252068959'
 	const sepoliaChainId = 11155111
+	const observation = (updatedAtSeconds: bigint, observedAtSeconds: bigint) => ({
+		freshnessObservation: {
+			updatedAtSeconds,
+			observedAtSeconds,
+		},
+	})
 
 	test('returns NON_COMPLIANT for deprecated feeds', () => {
 		const result = getFeedStatus(31337, '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
 
 		expect(result).toEqual({
 			status: 'NON_COMPLIANT',
-			reason: 'Deprecated feed - stale heartbeat',
+			code: 'DEPRECATED_FEED',
+			reason: 'DEPRECATED_FEED: Deprecated feed - stale heartbeat',
 			source: 'static',
 		})
 	})
@@ -20,7 +27,8 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'COMPLIANT',
-			reason: 'Recommended active feed',
+			code: 'RECOMMENDED_FEED',
+			reason: 'RECOMMENDED_FEED: Recommended active feed',
 			source: 'static',
 		})
 	})
@@ -30,7 +38,8 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'UNKNOWN',
-			reason: 'Feed not found in status list',
+			code: 'FEED_NOT_FOUND',
+			reason: 'FEED_NOT_FOUND: Feed not found in status list',
 			source: 'static',
 		})
 	})
@@ -40,7 +49,8 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'NON_COMPLIANT',
-			reason: 'Deprecated feed - stale heartbeat',
+			code: 'DEPRECATED_FEED',
+			reason: 'DEPRECATED_FEED: Deprecated feed - stale heartbeat',
 			source: 'static',
 		})
 	})
@@ -50,7 +60,8 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'UNKNOWN',
-			reason: 'Invalid feed address',
+			code: 'INVALID_FEED_ADDRESS',
+			reason: 'INVALID_FEED_ADDRESS: Invalid feed address',
 			source: 'static',
 		})
 	})
@@ -60,7 +71,8 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'NON_COMPLIANT',
-			reason: 'Demo: deprecated oracle feed used for local reproduction',
+			code: 'DEPRECATED_FEED',
+			reason: 'DEPRECATED_FEED: Demo: deprecated oracle feed used for local reproduction',
 			source: 'static',
 		})
 	})
@@ -71,7 +83,8 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'NON_COMPLIANT',
-			reason: 'Demo: deprecated oracle feed used for local reproduction',
+			code: 'DEPRECATED_FEED',
+			reason: 'DEPRECATED_FEED: Demo: deprecated oracle feed used for local reproduction',
 			source: 'static',
 		})
 	})
@@ -81,7 +94,8 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'COMPLIANT',
-			reason: 'Demo: deterministic COMPLIANT fixture for Sepolia runbook',
+			code: 'RECOMMENDED_FEED',
+			reason: 'RECOMMENDED_FEED: Demo: deterministic COMPLIANT fixture for Sepolia runbook',
 			source: 'static',
 		})
 	})
@@ -91,7 +105,84 @@ describe('getFeedStatus', () => {
 
 		expect(result).toEqual({
 			status: 'NON_COMPLIANT',
-			reason: 'Demo: deterministic NON_COMPLIANT fixture for Sepolia runbook',
+			code: 'DEPRECATED_FEED',
+			reason: 'DEPRECATED_FEED: Demo: deterministic NON_COMPLIANT fixture for Sepolia runbook',
+			source: 'static',
+		})
+	})
+
+	test('returns NON_COMPLIANT with heartbeat code when age exceeds heartbeat threshold', () => {
+		const result = getFeedStatus(
+			31337,
+			'0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+			observation(1000n, 4601n),
+		)
+
+		expect(result).toEqual({
+			status: 'NON_COMPLIANT',
+			code: 'HEARTBEAT_EXCEEDED',
+			reason:
+				'HEARTBEAT_EXCEEDED: ageSeconds=3601 heartbeatSeconds=3600 updatedAt=1000 observedAt=4601',
+			source: 'heartbeat',
+		})
+	})
+
+	test('returns COMPLIANT with heartbeat code when age is within threshold', () => {
+		const result = getFeedStatus(
+			31337,
+			'0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+			observation(1000n, 4599n),
+		)
+
+		expect(result).toEqual({
+			status: 'COMPLIANT',
+			code: 'HEARTBEAT_OK',
+			reason: 'HEARTBEAT_OK: ageSeconds=3599 heartbeatSeconds=3600',
+			source: 'heartbeat',
+		})
+	})
+
+	test('returns COMPLIANT from heartbeat metadata even when static list is unknown', () => {
+		const result = getFeedStatus(
+			31337,
+			'0xcccccccccccccccccccccccccccccccccccccccc',
+			observation(1000n, 2000n),
+		)
+
+		expect(result).toEqual({
+			status: 'COMPLIANT',
+			code: 'HEARTBEAT_OK',
+			reason: 'HEARTBEAT_OK: ageSeconds=1000 heartbeatSeconds=3600',
+			source: 'heartbeat',
+		})
+	})
+
+	test('treats future updatedAt as zero-age edge case', () => {
+		const result = getFeedStatus(
+			31337,
+			'0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+			observation(5000n, 4999n),
+		)
+
+		expect(result).toEqual({
+			status: 'COMPLIANT',
+			code: 'HEARTBEAT_OK',
+			reason: 'HEARTBEAT_OK: ageSeconds=0 heartbeatSeconds=3600',
+			source: 'heartbeat',
+		})
+	})
+
+	test('preserves deprecated static precedence over heartbeat freshness', () => {
+		const result = getFeedStatus(
+			31337,
+			'0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+			observation(1000n, 2000n),
+		)
+
+		expect(result).toEqual({
+			status: 'NON_COMPLIANT',
+			code: 'DEPRECATED_FEED',
+			reason: 'DEPRECATED_FEED: Deprecated feed - stale heartbeat',
 			source: 'static',
 		})
 	})
