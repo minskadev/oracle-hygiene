@@ -77,6 +77,17 @@ describe('getFeedStatus', () => {
 		})
 	})
 
+	test('resolves local chain selector fixture for demo recommended feed', () => {
+		const result = getFeedStatus(localChainSelector, '0x4444444444444444444444444444444444444444')
+
+		expect(result).toEqual({
+			status: 'COMPLIANT',
+			code: 'RECOMMENDED_FEED',
+			reason: 'RECOMMENDED_FEED: Demo: recommended oracle feed used for local reproduction',
+			source: 'static',
+		})
+	})
+
 	test('matches demo feed from local chain selector fixture case-insensitively', () => {
 		const uppercaseDemoFeed = `0x${'3333333333333333333333333333333333333333'.toUpperCase()}`
 		const result = getFeedStatus(localChainSelector, uppercaseDemoFeed)

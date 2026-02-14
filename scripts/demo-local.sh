@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCAL_RPC_URL="${LOCAL_RPC_URL:-http://127.0.0.1:8545}"
 LOCAL_CHAIN_SELECTOR="7759470850252068959"
-DEMO_FEED_ADDRESS="0x3333333333333333333333333333333333333333"
+DEMO_RECOMMENDED_FEED_ADDRESS="0x4444444444444444444444444444444444444444"
 ANVIL_DEFAULT_PRIVATE_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 DASHBOARD_DIR="${ROOT_DIR}/apps/dashboard"
 DASHBOARD_HOST="${DASHBOARD_HOST:-127.0.0.1}"
@@ -232,9 +232,18 @@ cat > "${WORKFLOW_CONFIG}" <<EOF
     {
       "chainId": "${LOCAL_CHAIN_SELECTOR}",
       "protocolAddress": "${DEMO_LENDING_PROTOCOL}",
-      "label": "anvil-d1-demo-protocol",
+      "label": "anvil-d1-demo-protocol-noncompliant",
       "adapter": {
         "type": "abi-getter"
+      }
+    },
+    {
+      "chainId": "${LOCAL_CHAIN_SELECTOR}",
+      "protocolAddress": "${DEMO_LENDING_PROTOCOL}",
+      "label": "anvil-d1-demo-protocol-compliant",
+      "adapter": {
+        "type": "static",
+        "feeds": ["${DEMO_RECOMMENDED_FEED_ADDRESS}"]
       }
     }
   ]
