@@ -1,12 +1,16 @@
 import { getAddress, isAddress, type Address } from 'viem'
-import { discoverStaticFeedAddresses } from './discovery/static'
+import { createAbiGetterAdapter } from './discovery/adapters/abiGetterAdapter'
+import { createDemoProtocolAdapter } from './discovery/adapters/demoProtocolAdapter'
+import { createStaticAdapter } from './discovery/adapters/staticAdapter'
+import type { DiscoveryReadClient, ProtocolDiscoveryAdapter } from './discovery/adapters/types'
 import type { DiscoveredFeed, ScanConfig, TargetConfig } from './discovery/types'
 
 type LogFn = (message: string) => void
 
 export type ScanDeps = {
 	log?: LogFn
-	discoverAbiGetterFeeds?: (protocolAddress: Address) => string[]
+	debugLog?: LogFn
+	readClient?: DiscoveryReadClient
 }
 
 const noopLog: LogFn = () => {}
@@ -25,31 +29,66 @@ const normalizeAddress = (
 	return getAddress(value)
 }
 
-const discoverTargetFeedAddresses = (
+const assertNever = (value: never): never => {
+	throw new Error(`Unsupported adapter config: ${JSON.stringify(value)}`)
+}
+
+const createAdapterForTarget = (
+	target: TargetConfig,
+	deps: ScanDeps,
+	log: LogFn,
+): ProtocolDiscoveryAdapter => {
+	if (target.adapter.type === 'static') {
+		return createStaticAdapter({
+			feeds: target.adapter.feeds,
+			log,
+		})
+	}
+
+	if (target.adapter.type === 'abi-getter') {
+		return createAbiGetterAdapter({
+			log,
+			debug: deps.debugLog,
+		})
+	}
+
+	if (target.adapter.type === 'protocol') {
+		if (target.adapter.name === 'demo') {
+			return createDemoProtocolAdapter({
+				log,
+				debug: deps.debugLog,
+			})
+		}
+
+		return assertNever(target.adapter.name)
+	}
+
+	return assertNever(target.adapter)
+}
+
+const discoverTargetFeedAddresses = async (
 	target: TargetConfig,
 	protocolAddress: Address,
 	deps: ScanDeps,
 	log: LogFn,
-): string[] => {
-	if (target.adapter.type === 'static') {
-		return discoverStaticFeedAddresses(target)
-	}
-
-	if (!deps.discoverAbiGetterFeeds) {
-		log(`scanTargets abi-getter unavailable for protocol=${protocolAddress}; returning []`)
-		return []
-	}
+): Promise<Address[]> => {
+	const adapter = createAdapterForTarget(target, deps, log)
 
 	try {
-		return deps.discoverAbiGetterFeeds(protocolAddress)
+		return await adapter.discover(deps.readClient, protocolAddress, {
+			chainSelector: String(target.chainId),
+			label: target.label,
+		})
 	} catch (error) {
 		const message = error instanceof Error && error.message.length > 0 ? error.message : String(error)
-		log(`scanTargets abi-getter failed for protocol=${protocolAddress}: ${message}`)
+		log(
+			`scanTargets adapter discovery failed protocol=${protocolAddress} adapterType=${target.adapter.type}: ${message}`,
+		)
 		return []
 	}
 }
 
-export const scanTargets = (config: ScanConfig, deps: ScanDeps = {}): DiscoveredFeed[] => {
+export const scanTargets = async (config: ScanConfig, deps: ScanDeps = {}): Promise<DiscoveredFeed[]> => {
 	const log = deps.log ?? noopLog
 	const discovered: DiscoveredFeed[] = []
 	const seenPairs = new Set<string>()
@@ -69,7 +108,7 @@ export const scanTargets = (config: ScanConfig, deps: ScanDeps = {}): Discovered
 			continue
 		}
 
-		const candidateFeeds = discoverTargetFeedAddresses(target, protocolAddress, deps, log)
+		const candidateFeeds = await discoverTargetFeedAddresses(target, protocolAddress, deps, log)
 		let targetDiscovered = 0
 
 		for (const feedCandidate of candidateFeeds) {

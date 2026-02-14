@@ -13,6 +13,7 @@ import {
 	TxStatus,
 } from '@chainlink/cre-sdk'
 import {
+	type Abi,
 	decodeFunctionResult,
 	encodeFunctionData,
 	type Address,
@@ -23,7 +24,7 @@ import {
 } from 'viem'
 import { z } from 'zod'
 import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
-import { discoverAbiGetterFeedAddresses } from './discovery/abiGetter'
+import type { DiscoveryReadClient } from './discovery/adapters/types'
 import { getFeedStatus } from './feedStatus/source'
 import { scanTargets } from './scan'
 import { isChainlinkAggregator, type AggregatorReadClient } from './verify/aggregator'
@@ -43,11 +44,20 @@ const abiGetterAdapterSchema = z.object({
 	type: z.literal('abi-getter'),
 })
 
+const protocolAdapterSchema = z.object({
+	type: z.literal('protocol'),
+	name: z.literal('demo'),
+})
+
 const targetSchema = z.object({
 	chainId: z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)]),
 	protocolAddress: z.string(),
 	label: z.string().optional(),
-	adapter: z.discriminatedUnion('type', [staticAdapterSchema, abiGetterAdapterSchema]),
+	adapter: z.discriminatedUnion('type', [
+		staticAdapterSchema,
+		abiGetterAdapterSchema,
+		protocolAdapterSchema,
+	]),
 })
 
 const findingSchema = z
@@ -132,32 +142,64 @@ const resolveExplorerTxBaseUrl = (chainId: string, isTestnet: boolean): string |
 	return TESTNET_EXPLORER_TX_BASE_URLS[chainId]
 }
 
+const readContractViaEvmClient = (
+	runtime: Runtime<Config>,
+	evmClient: EVMClient,
+	params: {
+		address: Address
+		abi: Abi
+		functionName: string
+		args?: readonly unknown[]
+	},
+): unknown => {
+	const callData = encodeFunctionData({
+		abi: params.abi,
+		functionName: params.functionName,
+		args: params.args,
+	})
+
+	const response = evmClient.callContract(runtime, {
+		call: encodeCallMsg({
+			from: zeroAddress,
+			to: params.address,
+			data: callData,
+		}),
+		blockNumber: LATEST_BLOCK_NUMBER,
+	})
+
+	return decodeFunctionResult({
+		abi: params.abi,
+		functionName: params.functionName,
+		data: bytesToHex(response.result().data),
+	})
+}
+
+const createDiscoveryReadClient = (
+	runtime: Runtime<Config>,
+	evmClient: EVMClient,
+): DiscoveryReadClient => {
+	return {
+		readContract: ({ address, abi, functionName, args }) =>
+			readContractViaEvmClient(runtime, evmClient, {
+				address,
+				abi,
+				functionName,
+				args,
+			}),
+	}
+}
+
 const createAggregatorVerifierClient = (
 	runtime: Runtime<Config>,
 	evmClient: EVMClient,
 ): AggregatorReadClient => {
 	return {
-		readContract: ({ address, abi, functionName }) => {
-			const callData = encodeFunctionData({
-				abi,
+		readContract: ({ address, abi, functionName }) =>
+			readContractViaEvmClient(runtime, evmClient, {
+				address,
+				abi: abi as Abi,
 				functionName,
-			})
-
-			const response = evmClient.callContract(runtime, {
-				call: encodeCallMsg({
-					from: zeroAddress,
-					to: address,
-					data: callData,
-				}),
-				blockNumber: LATEST_BLOCK_NUMBER,
-			})
-
-			return decodeFunctionResult({
-				abi,
-				functionName,
-				data: bytesToHex(response.result().data),
-			})
-		},
+			}),
 	}
 }
 
@@ -345,23 +387,9 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 				: `txExplorer unavailable chainId=${network.chainId}`,
 		)
 	}
-	const hasAbiGetterTarget = runtime.config.targets.some(
-		(target) => target.adapter.type === 'abi-getter',
-	)
-	let discoverAbiGetterFeeds: ((protocolAddress: Address) => string[]) | undefined
-
-	if (hasAbiGetterTarget) {
-		discoverAbiGetterFeeds = (protocolAddress: Address): string[] =>
-			discoverAbiGetterFeedAddresses(protocolAddress, {
-				log: (message: string) => runtime.log(message),
-				runtime,
-				evmClient,
-			})
-	}
-
-	const discoveredFeeds = scanTargets(runtime.config, {
+	const discoveredFeeds = await scanTargets(runtime.config, {
 		log: (message: string) => runtime.log(message),
-		discoverAbiGetterFeeds,
+		readClient: createDiscoveryReadClient(runtime, evmClient),
 	})
 
 	const verifierClient = createAggregatorVerifierClient(runtime, evmClient)

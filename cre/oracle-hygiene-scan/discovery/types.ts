@@ -5,12 +5,13 @@ export const ABI_GETTER_FUNCTIONS = [
 	'oracle',
 	'feed',
 	'aggregator',
-	'getPriceFeed',
 	'chainlinkFeed',
+	'getPriceFeed',
 ] as const
 
 export type AbiGetterFunction = (typeof ABI_GETTER_FUNCTIONS)[number]
-export type AdapterType = 'static' | 'abi-getter'
+export type ProtocolAdapterName = 'demo'
+export type AdapterType = 'static' | 'abi-getter' | 'protocol'
 
 export type StaticAdapterConfig = {
 	type: 'static'
@@ -21,7 +22,12 @@ export type AbiGetterAdapterConfig = {
 	type: 'abi-getter'
 }
 
-export type AdapterConfig = StaticAdapterConfig | AbiGetterAdapterConfig
+export type ProtocolAdapterConfig = {
+	type: 'protocol'
+	name: ProtocolAdapterName
+}
+
+export type AdapterConfig = StaticAdapterConfig | AbiGetterAdapterConfig | ProtocolAdapterConfig
 
 export type ChainReference = number | string
 
