@@ -214,7 +214,9 @@ export default function DashboardPage() {
           {info ? <p className="message message-info">{info}</p> : null}
           <p className="hint">
             Local mode reads from <code>NEXT_PUBLIC_LOCAL_RPC_URL</code> and{" "}
-            <code>NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY</code>.
+            <code>NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY</code>. Sepolia mode reads from{" "}
+            <code>NEXT_PUBLIC_SEPOLIA_RPC_URL</code> and{" "}
+            <code>NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY</code>.
           </p>
         </form>
 

@@ -1,5 +1,6 @@
 {
   "schedule": "*/30 * * * * *",
+  "verifyFeeds": true,
   "evm": {
     "chainSelectorName": "ethereum-testnet-sepolia",
     "isTestnet": true,

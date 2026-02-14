@@ -3,6 +3,7 @@ import { getFeedStatus } from './source'
 
 describe('getFeedStatus', () => {
 	const localChainSelector = '7759470850252068959'
+	const sepoliaChainId = 11155111
 
 	test('returns NON_COMPLIANT for deprecated feeds', () => {
 		const result = getFeedStatus(31337, '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
@@ -71,6 +72,26 @@ describe('getFeedStatus', () => {
 		expect(result).toEqual({
 			status: 'NON_COMPLIANT',
 			reason: 'Demo: deprecated oracle feed used for local reproduction',
+			source: 'static',
+		})
+	})
+
+	test('resolves Sepolia recommended fixture to COMPLIANT', () => {
+		const result = getFeedStatus(sepoliaChainId, '0x694AA1769357215DE4FAC081bf1f309aDC325306')
+
+		expect(result).toEqual({
+			status: 'COMPLIANT',
+			reason: 'Demo: deterministic COMPLIANT fixture for Sepolia runbook',
+			source: 'static',
+		})
+	})
+
+	test('resolves Sepolia deprecated fixture to NON_COMPLIANT', () => {
+		const result = getFeedStatus(sepoliaChainId, '0x1b44F3514812d835EB1BDB0acB33d3fA3351Ee43')
+
+		expect(result).toEqual({
+			status: 'NON_COMPLIANT',
+			reason: 'Demo: deterministic NON_COMPLIANT fixture for Sepolia runbook',
 			source: 'static',
 		})
 	})
