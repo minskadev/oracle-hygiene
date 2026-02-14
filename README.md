@@ -16,6 +16,7 @@ Chainlink oracle feed usage and emits onchain compliance signals.
 ## Deployment
 
 - Foundry deploy scripts are documented in `docs/deployment.md`
+- Sepolia demo lane artifacts/commands are documented in `docs/sepolia-demo-lane.md`
 - Local/Anvil script: `script/DeployOracleRegistryLocal.s.sol`
 - Testnet script: `script/DeployOracleRegistryTestnet.s.sol`
 - Receiver local/anvil script: `script/DeployOracleRegistryReceiverLocal.s.sol`

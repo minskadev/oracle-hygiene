@@ -1,5 +1,6 @@
 import { isAddress } from 'viem'
 import { z } from 'zod'
+import feedList11155111 from '../../data/feeds/11155111.json'
 import feedList31337 from '../../data/feeds/31337.json'
 import feedList7759470850252068959 from '../../data/feeds/7759470850252068959.json'
 
@@ -32,6 +33,7 @@ type ResolvedStaticStatus = {
 export type ChainReference = number | string
 
 const bundledFeedLists: Record<string, unknown> = {
+	'11155111': feedList11155111,
 	'31337': feedList31337,
 	'7759470850252068959': feedList7759470850252068959,
 }
