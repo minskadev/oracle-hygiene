@@ -14,7 +14,7 @@ A CRE-powered oracle hygiene monitor that detects deprecated/unsafe Chainlink fe
 2. Show the checklist output for judges:
 
 ```bash
-grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
 ```
 
 3. Open `DASHBOARD_SHARE_LINK` and click `Load reports`.
@@ -25,6 +25,7 @@ grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWA
 
 - Scans configured workflow `targets` to discover protocol feed usage.
 - Classifies each feed as `COMPLIANT`, `NON_COMPLIANT`, or `UNKNOWN`.
+- Uses heartbeat metadata + `latestRoundData().updatedAt` freshness to emit `HEARTBEAT_OK` / `HEARTBEAT_EXCEEDED`.
 - Submits onchain reports through `OracleRegistryReceiver` into `OracleRegistry`.
 - Emits `OracleStatusUpdated` for dashboard/indexer consumption.
 
@@ -49,5 +50,11 @@ Protocols often ship and forget oracle integrations. This creates hidden risk wh
 ## Demo success criteria
 
 - Workflow run produces at least one non-compliance report tx.
+- Workflow run includes heartbeat evidence (`HEARTBEAT_EXCEEDED` and `source=heartbeat`).
+- Workflow run includes deprecated-feed evidence (`DEPRECATED_FEED`).
 - `OracleRegistry` has an updated report for the demo protocol.
 - Dashboard can load and display that report from chain events.
+
+## Submission assets
+
+Use `docs/submission-assets.md` for the exact capture checklist (logs, tx hashes, screenshot, and demo video artifacts).

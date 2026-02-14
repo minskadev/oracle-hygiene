@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCAL_RPC_URL="${LOCAL_RPC_URL:-http://127.0.0.1:8545}"
 LOCAL_CHAIN_SELECTOR="7759470850252068959"
-DEMO_RECOMMENDED_FEED_ADDRESS="0x4444444444444444444444444444444444444444"
+DEMO_HEARTBEAT_SECONDS="${DEMO_HEARTBEAT_SECONDS:-1800}"
+DEMO_DEPRECATED_FEED_ADDRESS="0x3333333333333333333333333333333333333333"
 ANVIL_DEFAULT_PRIVATE_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 DASHBOARD_DIR="${ROOT_DIR}/apps/dashboard"
 DASHBOARD_HOST="${DASHBOARD_HOST:-127.0.0.1}"
@@ -15,11 +16,13 @@ DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 
 PROJECT_YAML="${ROOT_DIR}/cre/project.yaml"
 WORKFLOW_CONFIG="${ROOT_DIR}/cre/oracle-hygiene-scan/config.staging.json"
+HEARTBEAT_FIXTURE="${ROOT_DIR}/cre/data/feeds/heartbeats/${LOCAL_CHAIN_SELECTOR}.json"
 
 ANVIL_STARTED_BY_SCRIPT=0
 ANVIL_PID=""
 PROJECT_BACKUP=""
 CONFIG_BACKUP=""
+HEARTBEAT_BACKUP=""
 DEPLOY_LOG_FILE=""
 CRE_ENV_FILE=""
 CRE_OUTPUT_FILE=""
@@ -35,6 +38,9 @@ cleanup() {
   if [[ -n "${CONFIG_BACKUP}" && -f "${CONFIG_BACKUP}" ]]; then
     cp "${CONFIG_BACKUP}" "${WORKFLOW_CONFIG}" || true
   fi
+  if [[ -n "${HEARTBEAT_BACKUP}" && -f "${HEARTBEAT_BACKUP}" ]]; then
+    cp "${HEARTBEAT_BACKUP}" "${HEARTBEAT_FIXTURE}" || true
+  fi
   if [[ "${ANVIL_STARTED_BY_SCRIPT}" -eq 1 && -n "${ANVIL_PID}" ]]; then
     case "${DEMO_KEEP_ANVIL_RUNNING:-true}" in
       true|TRUE|1|yes|YES)
@@ -46,7 +52,7 @@ cleanup() {
         ;;
     esac
   fi
-  rm -f "${PROJECT_BACKUP}" "${CONFIG_BACKUP}" "${DEPLOY_LOG_FILE}" "${CRE_ENV_FILE}" "${CRE_OUTPUT_FILE}" || true
+  rm -f "${PROJECT_BACKUP}" "${CONFIG_BACKUP}" "${HEARTBEAT_BACKUP}" "${DEPLOY_LOG_FILE}" "${CRE_ENV_FILE}" "${CRE_OUTPUT_FILE}" || true
 }
 
 trap cleanup EXIT
@@ -123,12 +129,14 @@ fi
 
 PROJECT_BACKUP="$(mktemp /tmp/oracle-hygiene-project.XXXXXX.yaml)"
 CONFIG_BACKUP="$(mktemp /tmp/oracle-hygiene-config.XXXXXX.json)"
+HEARTBEAT_BACKUP="$(mktemp /tmp/oracle-hygiene-heartbeats.XXXXXX.json)"
 DEPLOY_LOG_FILE="$(mktemp /tmp/oracle-hygiene-deploy-log.XXXXXX.log)"
 CRE_ENV_FILE="$(mktemp /tmp/oracle-hygiene-cre-env.XXXXXX)"
 CRE_OUTPUT_FILE="$(mktemp /tmp/oracle-hygiene-cre-output.XXXXXX.log)"
 
 cp "${PROJECT_YAML}" "${PROJECT_BACKUP}"
 cp "${WORKFLOW_CONFIG}" "${CONFIG_BACKUP}"
+cp "${HEARTBEAT_FIXTURE}" "${HEARTBEAT_BACKUP}"
 
 if cast chain-id --rpc-url "${LOCAL_RPC_URL}" >/dev/null 2>&1; then
   log "Anvil is already running at ${LOCAL_RPC_URL}."
@@ -168,11 +176,16 @@ if [[ ! "${CRE_PRIVATE_KEY_HEX}" =~ ^[0-9a-fA-F]{64}$ ]]; then
   exit 1
 fi
 
+if [[ ! "${DEMO_HEARTBEAT_SECONDS}" =~ ^[0-9]+$ || "${DEMO_HEARTBEAT_SECONDS}" -le 0 ]]; then
+  echo "DEMO_HEARTBEAT_SECONDS must be a positive integer." >&2
+  exit 1
+fi
+
 cat > "${CRE_ENV_FILE}" <<EOF
 CRE_ETH_PRIVATE_KEY=${CRE_PRIVATE_KEY_HEX}
 EOF
 
-log "Deploying OracleRegistry + OracleRegistryReceiver + MockCREForwarder + DemoLendingProtocol."
+log "Deploying OracleRegistry + OracleRegistryReceiver + MockCREForwarder + DemoLendingProtocol with heartbeat fixtures."
 LOCAL_PRIVATE_KEY="${LOCAL_DEPLOY_PRIVATE_KEY}" \
 ALLOWLIST_RECEIVER=true \
 forge script script/DeployLocalDemoStack.s.sol:DeployLocalDemoStack \
@@ -183,8 +196,10 @@ ORACLE_REGISTRY="$(extract_address DEMO_ORACLE_REGISTRY)"
 ORACLE_REGISTRY_RECEIVER="$(extract_address DEMO_ORACLE_REGISTRY_RECEIVER)"
 MOCK_CRE_FORWARDER="$(extract_address DEMO_MOCK_CRE_FORWARDER)"
 DEMO_LENDING_PROTOCOL="$(extract_address DEMO_LENDING_PROTOCOL)"
+DEMO_STALE_HEARTBEAT_FEED="$(extract_address DEMO_STALE_HEARTBEAT_FEED)"
+DEMO_HEALTHY_HEARTBEAT_FEED="$(extract_address DEMO_HEALTHY_HEARTBEAT_FEED)"
 
-if [[ -z "${ORACLE_REGISTRY}" || -z "${ORACLE_REGISTRY_RECEIVER}" || -z "${MOCK_CRE_FORWARDER}" || -z "${DEMO_LENDING_PROTOCOL}" ]]; then
+if [[ -z "${ORACLE_REGISTRY}" || -z "${ORACLE_REGISTRY_RECEIVER}" || -z "${MOCK_CRE_FORWARDER}" || -z "${DEMO_LENDING_PROTOCOL}" || -z "${DEMO_STALE_HEARTBEAT_FEED}" || -z "${DEMO_HEALTHY_HEARTBEAT_FEED}" ]]; then
   echo "Failed to parse deployment outputs from ${DEPLOY_LOG_FILE}." >&2
   exit 1
 fi
@@ -221,7 +236,7 @@ fi
 cat > "${WORKFLOW_CONFIG}" <<EOF
 {
   "schedule": "*/30 * * * * *",
-  "verifyFeeds": false,
+  "verifyFeeds": true,
   "evm": {
     "chainSelectorName": "anvil-devnet",
     "isTestnet": true,
@@ -232,7 +247,7 @@ cat > "${WORKFLOW_CONFIG}" <<EOF
     {
       "chainId": "${LOCAL_CHAIN_SELECTOR}",
       "protocolAddress": "${DEMO_LENDING_PROTOCOL}",
-      "label": "anvil-d1-demo-protocol-noncompliant",
+      "label": "anvil-demo-heartbeat-exceeded",
       "adapter": {
         "type": "abi-getter"
       }
@@ -240,11 +255,36 @@ cat > "${WORKFLOW_CONFIG}" <<EOF
     {
       "chainId": "${LOCAL_CHAIN_SELECTOR}",
       "protocolAddress": "${DEMO_LENDING_PROTOCOL}",
-      "label": "anvil-d1-demo-protocol-compliant",
+      "label": "anvil-demo-heartbeat-ok",
       "adapter": {
         "type": "static",
-        "feeds": ["${DEMO_RECOMMENDED_FEED_ADDRESS}"]
+        "feeds": ["${DEMO_HEALTHY_HEARTBEAT_FEED}"]
       }
+    },
+    {
+      "chainId": "${LOCAL_CHAIN_SELECTOR}",
+      "protocolAddress": "${DEMO_LENDING_PROTOCOL}",
+      "label": "anvil-demo-deprecated-static",
+      "verifyFeeds": false,
+      "adapter": {
+        "type": "static",
+        "feeds": ["${DEMO_DEPRECATED_FEED_ADDRESS}"]
+      }
+    }
+  ]
+}
+EOF
+
+cat > "${HEARTBEAT_FIXTURE}" <<EOF
+{
+  "heartbeats": [
+    {
+      "address": "${DEMO_STALE_HEARTBEAT_FEED}",
+      "heartbeatSeconds": ${DEMO_HEARTBEAT_SECONDS}
+    },
+    {
+      "address": "${DEMO_HEALTHY_HEARTBEAT_FEED}",
+      "heartbeatSeconds": ${DEMO_HEARTBEAT_SECONDS}
     }
   ]
 }
@@ -264,6 +304,17 @@ if [[ "${#TX_HASHES[@]}" -eq 0 ]]; then
   exit 1
 fi
 
+HEARTBEAT_OK_COUNT="$(grep -c 'code=HEARTBEAT_OK' "${CRE_OUTPUT_FILE}" || true)"
+HEARTBEAT_EXCEEDED_COUNT="$(grep -c 'code=HEARTBEAT_EXCEEDED' "${CRE_OUTPUT_FILE}" || true)"
+DEPRECATED_FEED_COUNT="$(grep -c 'code=DEPRECATED_FEED' "${CRE_OUTPUT_FILE}" || true)"
+HEARTBEAT_SOURCE_COUNT="$(grep -c 'source=heartbeat' "${CRE_OUTPUT_FILE}" || true)"
+
+if [[ "${HEARTBEAT_OK_COUNT}" -eq 0 || "${HEARTBEAT_EXCEEDED_COUNT}" -eq 0 || "${HEARTBEAT_SOURCE_COUNT}" -eq 0 || "${DEPRECATED_FEED_COUNT}" -eq 0 ]]; then
+  echo "Demo evidence missing in CRE output." >&2
+  echo "Expected code=HEARTBEAT_OK, code=HEARTBEAT_EXCEEDED, code=DEPRECATED_FEED, and source=heartbeat lines." >&2
+  exit 1
+fi
+
 DASHBOARD_URL="http://${DASHBOARD_HOST}:${DASHBOARD_PORT}"
 DASHBOARD_SHARE_LINK="${DASHBOARD_URL}/?network=local&protocol=${DEMO_LENDING_PROTOCOL}"
 
@@ -272,6 +323,12 @@ echo "DEMO_PROTOCOL=${DEMO_LENDING_PROTOCOL}"
 echo "ORACLE_REGISTRY=${ORACLE_REGISTRY}"
 echo "ORACLE_REGISTRY_RECEIVER=${ORACLE_REGISTRY_RECEIVER}"
 echo "MOCK_CRE_FORWARDER=${MOCK_CRE_FORWARDER}"
+echo "STALE_HEARTBEAT_FEED=${DEMO_STALE_HEARTBEAT_FEED}"
+echo "HEALTHY_HEARTBEAT_FEED=${DEMO_HEALTHY_HEARTBEAT_FEED}"
+echo "DEPRECATED_FEED=${DEMO_DEPRECATED_FEED_ADDRESS}"
+echo "HEARTBEAT_OK_COUNT=${HEARTBEAT_OK_COUNT}"
+echo "HEARTBEAT_EXCEEDED_COUNT=${HEARTBEAT_EXCEEDED_COUNT}"
+echo "DEPRECATED_FEED_COUNT=${DEPRECATED_FEED_COUNT}"
 for tx_hash in "${TX_HASHES[@]}"; do
   echo "TX_HASH=${tx_hash}"
 done

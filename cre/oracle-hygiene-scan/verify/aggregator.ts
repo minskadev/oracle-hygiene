@@ -1,8 +1,6 @@
 import type { Address } from 'viem'
 
-const CALL_TIMEOUT_MS = 4_000
 const MAX_ATTEMPTS = 2
-const RETRY_BACKOFF_MS = [200, 500]
 
 export const aggregatorV3InterfaceAbi = [
 	{
@@ -55,54 +53,12 @@ type SuccessfulVerificationResult = {
 	latestRoundData: LatestRoundDataResult
 }
 
-const sleep = async (ms: number): Promise<void> => {
-	await new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 const toErrorMessage = (error: unknown): string => {
 	if (error instanceof Error && error.message.length > 0) {
 		return error.message
 	}
 
 	return String(error)
-}
-
-const withTimeout = async <T>(
-	operation: () => Promise<T>,
-	timeoutMs: number,
-	timeoutMessage: string,
-): Promise<T> => {
-	return await new Promise<T>((resolve, reject) => {
-		let settled = false
-		const timer = setTimeout(() => {
-			if (settled) {
-				return
-			}
-
-			settled = true
-			reject(new Error(timeoutMessage))
-		}, timeoutMs)
-
-		operation()
-			.then((value) => {
-				if (settled) {
-					return
-				}
-
-				settled = true
-				clearTimeout(timer)
-				resolve(value)
-			})
-			.catch((error: unknown) => {
-				if (settled) {
-					return
-				}
-
-				settled = true
-				clearTimeout(timer)
-				reject(error)
-			})
-	})
 }
 
 const toFailureReason = (functionName: AggregatorFunctionName, error: unknown): string => {
@@ -129,17 +85,12 @@ const runReadContractWithRetry = async (
 
 	for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
 		try {
-			const value = await withTimeout(
-				() =>
-					Promise.resolve(
-						publicClient.readContract({
-							address: candidateAddress,
-							abi: aggregatorV3InterfaceAbi,
-							functionName,
-						}),
-					),
-				CALL_TIMEOUT_MS,
-				`${functionName} timeout`,
+			const value = await Promise.resolve(
+				publicClient.readContract({
+					address: candidateAddress,
+					abi: aggregatorV3InterfaceAbi,
+					functionName,
+				}),
 			)
 
 			return {
@@ -148,10 +99,6 @@ const runReadContractWithRetry = async (
 			}
 		} catch (error) {
 			latestError = error
-			if (attempt < MAX_ATTEMPTS - 1) {
-				const backoffMs = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)]
-				await sleep(backoffMs)
-			}
 		}
 	}
 

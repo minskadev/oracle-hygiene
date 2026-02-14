@@ -53,6 +53,7 @@ const targetSchema = z.object({
 	chainId: z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)]),
 	protocolAddress: z.string(),
 	label: z.string().optional(),
+	verifyFeeds: z.boolean().optional(),
 	adapter: z.discriminatedUnion('type', [
 		staticAdapterSchema,
 		abiGetterAdapterSchema,
@@ -454,6 +455,8 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 
 	for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
 		const stats = targetStats[discoveredFeed.targetIndex]
+		const targetConfig = runtime.config.targets[discoveredFeed.targetIndex]
+		const shouldVerifyCandidate = targetConfig?.verifyFeeds ?? shouldVerifyFeeds
 		let freshnessObservation: FeedFreshnessObservation | undefined
 		runtime.log(
 			`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
@@ -462,7 +465,7 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			stats.discoveredCandidates += 1
 		}
 
-		if (shouldVerifyFeeds) {
+		if (shouldVerifyCandidate) {
 			const verification = await isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress)
 			if (!verification.ok) {
 				if (stats) {
@@ -484,7 +487,7 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			}
 		} else {
 			runtime.log(
-				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false`,
+				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false targetIndex=${discoveredFeed.targetIndex}`,
 			)
 		}
 
