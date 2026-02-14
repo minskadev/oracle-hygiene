@@ -1,44 +1,59 @@
 # oracle-hygiene
 
-A CRE-powered monitoring system that detects deprecated or unsafe
-Chainlink oracle feed usage and emits onchain compliance signals.
+A CRE-powered monitoring system that detects deprecated or unsafe Chainlink oracle feed usage and emits onchain compliance signals.
 
 **Problem:** Protocols accidentally use deprecated or unsafe Chainlink oracle feeds  
 **Solution:** Automatically detect, flag, and emit onchain compliance signals  
-**Demo:** One protocol → one deprecated feed → onchain + dashboard alert
+**Demo:** One protocol -> one deprecated feed -> onchain + dashboard alert
+
+## Demo Day Quickstart
+
+Run the full local demo from a clean clone:
+
+```bash
+./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
+```
+
+The command prints a stable checklist block:
+
+- `DEMO_PROTOCOL=...`
+- `ORACLE_REGISTRY=...`
+- `ORACLE_REGISTRY_RECEIVER=...`
+- `MOCK_CRE_FORWARDER=...`
+- `TX_HASH=...` (one or more)
+- `DASHBOARD_URL=...`
+- `DASHBOARD_SHARE_LINK=...`
+
+Extract only checklist lines:
+
+```bash
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+```
+
+For Sepolia and full troubleshooting, use `docs/deployment.md`.
+For judge talk track and walkthrough timing, use `docs/judging-notes.md` and `docs/demo-flow.md`.
 
 ## Repo Structure
 
-- `src/`, `script/`, `test/` – Solidity contracts (Foundry)
-- `cre/` – CRE workflows for oracle hygiene monitoring
-- `docs/` – problem statement, architecture, and demo flow
+- `src/`, `script/`, `test/` - Solidity contracts and deploy scripts (Foundry)
+- `cre/` - CRE workflows for oracle hygiene monitoring
+- `apps/dashboard` - Next.js dashboard for viewing `OracleStatusUpdated` events
+- `docs/` - runbooks, judging notes, architecture, and demo flow
 
-## Deployment
+## Dashboard
 
-- Foundry deploy scripts are documented in `docs/deployment.md`
-- Sepolia demo lane artifacts/commands are documented in `docs/sepolia-demo-lane.md`
-- Local/Anvil script: `script/DeployOracleRegistryLocal.s.sol`
-- Testnet script: `script/DeployOracleRegistryTestnet.s.sol`
-- Receiver local/anvil script: `script/DeployOracleRegistryReceiverLocal.s.sol`
-- Receiver testnet script: `script/DeployOracleRegistryReceiverTestnet.s.sol`
-- Local CRE forwarder shim: `script/DeployMockCREForwarderLocal.s.sol`
+`apps/dashboard` reads `OracleStatusUpdated` events from `OracleRegistry`.
 
-## Dashboard (C1)
-
-`apps/dashboard` is a minimal Next.js dashboard that reads `OracleStatusUpdated` events from `OracleRegistry`.
-
-Run locally:
+Run manually:
 
 ```bash
 cd apps/dashboard
 cp .env.example .env.local
-# Set NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY to your deployed local registry address
 npm install
 npm run dev
 ```
 
-Manual check:
+Share-link format:
 
-1. Start local Anvil and deploy `OracleRegistry`.
-2. Emit at least one `OracleStatusUpdated` event for a protocol.
-3. Open the dashboard, enter protocol address, click `Load reports`, and verify rows render.
+- Local: `http://localhost:3000/?network=local&protocol=0x...`
+- Sepolia: `http://localhost:3000/?network=sepolia&protocol=0x...`

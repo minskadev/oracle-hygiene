@@ -1,43 +1,51 @@
 # Demo Flow
 
 ## Goal
-Demonstrate end-to-end detection and onchain signaling of deprecated / unsafe oracle feed usage.
+Demonstrate end-to-end detection and onchain signaling of deprecated/unsafe oracle feed usage with a repeatable runbook.
 
-## Actors
-- “Protocol” contract: represents a real integration that uses a specific feed
-- Oracle scanner (CRE): checks feed status
-- OracleRegistry contract: stores latest report per `(protocol, oracleRef)` and emits events
-- Dashboard or logs: displays results
+## Demo Day Commands
 
-## Demo Steps
+### Local one-command path
 
-### 1) Show the problem
-- Open the protocol contract
-- Highlight the feed address it uses
-- Explain: “This feed is deprecated / not recommended (in the demo dataset)”
-- Show how feed address maps to `oracleRef` (`bytes32(uint256(uint160(feed)))`)
+```bash
+./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
+```
 
-### 2) Run the CRE scan
-- Run `cre` workflow with inputs (protocol address, chain)
-- Workflow outputs: `NON_COMPLIANT`, `oracleRef`, and reason
+Checklist extraction:
 
-### 3) Write onchain signal
-- The workflow calls `OracleRegistry.reportNonCompliant(protocol, oracleRef, reason)`
-- Show tx hash and emitted event:
-  - `OracleNonCompliant(protocol, oracleRef, reporter, reason)`
+```bash
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+```
 
-### 4) Show the dashboard/log view
-- Display the report for `(protocol, oracleRef)`
-- Show status, reason, reporter, and `updatedAt`
-- Show time of detection and chain
+### Sepolia path
 
-## What judges should notice
-- Monitoring is automated (CRE)
-- Output is onchain (events + registry state)
-- It’s composable: other systems can subscribe to alerts
-- It’s practical: teams can point it at their protocol
+Use `docs/deployment.md` and run the Sepolia sequence.
+Minimum artifacts to capture:
 
-## Stretch (only if time allows)
-- Add multi-chain support
-- Add a second risk type (e.g., staleness / heartbeat mismatch)
-- Add automated notifications from indexed events
+- `ORACLE_REGISTRY_ADDRESS`
+- `ORACLE_REGISTRY_RECEIVER`
+- at least one CRE submission `txHash`
+- prefilled dashboard link: `http://localhost:3000/?network=sepolia&protocol=0x...`
+
+## Presenter Talk Track (3-5 minutes)
+
+1. Problem setup:
+   Deprecated feeds can remain in production protocols and create hidden risk.
+
+2. Detection:
+   CRE workflow scans configured `targets`, resolves feed status, and classifies risk.
+
+3. Onchain signal:
+   Workflow submits a report through `OracleRegistryReceiver` into `OracleRegistry`.
+
+4. Verifiable evidence:
+   Show `TX_HASH` output and corresponding dashboard rows for the same protocol.
+
+5. Judge takeaway:
+   The loop is automated, onchain, and reproducible from a clean clone.
+
+## What Judges Should Notice
+
+- Repeatability: one-command local runbook with deterministic checklist output.
+- Auditability: tx hashes and onchain events prove what was reported.
+- Practicality: same flow works locally and on Sepolia with only config/env changes.
