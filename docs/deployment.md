@@ -161,7 +161,10 @@ forge script script/DeployOracleRegistryReceiverLocal.s.sol:DeployOracleRegistry
 ```
 
 6. Set CRE config:
+   * `evm.registryAddress` = deployed `OracleRegistry` address
    * `evm.reportReceiverAddress` = deployed `OracleRegistryReceiver` address
+   * `notifications.slack.webhookSecretId` = `ORACLE_HYGIENE_SLACK_WEBHOOK_URL`
+   * `cre/secrets.yaml` must include `ORACLE_HYGIENE_SLACK_WEBHOOK_URL` incoming webhook value
    * `cre/project.yaml` `staging-settings.experimental-chains[0].forwarder` = `$MOCK_CRE_FORWARDER_ADDRESS`
    * keep `findings` and schedule as needed
 

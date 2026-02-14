@@ -4,8 +4,16 @@
   "evm": {
     "chainSelectorName": "ethereum-testnet-sepolia",
     "isTestnet": true,
+    "registryAddress": "0x6666666666666666666666666666666666666666",
     "reportReceiverAddress": "0x1111111111111111111111111111111111111111",
     "gasLimit": "800000"
+  },
+  "notifications": {
+    "slack": {
+      "enabled": true,
+      "webhookSecretId": "ORACLE_HYGIENE_SLACK_WEBHOOK_URL",
+      "webhookSecretNamespace": "secretsNames"
+    }
   },
   "targets": [
     {

@@ -7,9 +7,14 @@ import {
 	getNetwork,
 	handler,
 	hexToBase64,
+	HTTPClient,
 	LATEST_BLOCK_NUMBER,
+	type NodeRuntime,
+	ok,
 	Runner,
+	type EVMLog,
 	type Runtime,
+	text,
 	TxStatus,
 } from '@chainlink/cre-sdk'
 import {
@@ -23,9 +28,16 @@ import {
 	zeroAddress,
 } from 'viem'
 import { z } from 'zod'
-import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
+import { OracleRegistry } from '../contracts/abi'
 import type { DiscoveryReadClient } from './discovery/adapters/types'
 import { getFeedStatus } from './feedStatus/source'
+import {
+	buildOracleStatusUpdatedLogTriggerConfig,
+	decodeOracleStatusUpdatedLog,
+	NON_COMPLIANT_STATUS_CODE,
+	NotificationDedupeCache,
+	toNotificationDedupeKey,
+} from './notifier'
 import { scanTargets } from './scan'
 import { isChainlinkAggregator, type AggregatorReadClient } from './verify/aggregator'
 
@@ -84,15 +96,37 @@ const findingSchema = z
 		}
 	})
 
+const slackNotificationSchema = z
+	.object({
+		enabled: z.boolean().optional(),
+		webhookUrl: z.string().url().optional(),
+		webhookSecretId: z.string().min(1).optional(),
+		webhookSecretNamespace: z.string().min(1).optional(),
+	})
+	.superRefine((value, ctx) => {
+		if (!value.webhookUrl && !value.webhookSecretId) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: 'notifications.slack requires webhookUrl or webhookSecretId',
+			})
+		}
+	})
+
 const configSchema = z.object({
 	schedule: z.string(),
 	verifyFeeds: z.boolean().optional(),
 	evm: z.object({
 		chainSelectorName: z.string(),
 		isTestnet: z.boolean(),
+		registryAddress: addressSchema,
 		reportReceiverAddress: addressSchema,
 		gasLimit: z.string(),
 	}),
+	notifications: z
+		.object({
+			slack: slackNotificationSchema.optional(),
+		})
+		.optional(),
 	targets: z.array(targetSchema).min(1),
 })
 
@@ -113,6 +147,11 @@ type TargetRunStats = {
 const TESTNET_EXPLORER_TX_BASE_URLS: Record<string, string> = {
 	'11155111': 'https://sepolia.etherscan.io/tx/',
 }
+
+const DEFAULT_NOTIFICATION_DEDUPE_CACHE_SIZE = 4096
+const SLACK_SECRET_NAMESPACE_DEFAULT = 'secretsNames'
+
+const notificationDedupeCache = new NotificationDedupeCache(DEFAULT_NOTIFICATION_DEDUPE_CACHE_SIZE)
 
 const feedAddressToOracleRef = (feedAddress: Address): Hex => {
 	return padHex(feedAddress as Hex, { size: 32 })
@@ -140,6 +179,106 @@ const resolveExplorerTxBaseUrl = (chainId: string, isTestnet: boolean): string |
 	}
 
 	return TESTNET_EXPLORER_TX_BASE_URLS[chainId]
+}
+
+const resolveNetworkOrThrow = (config: Config) => {
+	const network = getNetwork({
+		chainFamily: 'evm',
+		chainSelectorName: config.evm.chainSelectorName,
+		isTestnet: config.evm.isTestnet,
+	})
+
+	if (!network) {
+		throw new Error(`Network not found for chain selector name: ${config.evm.chainSelectorName}`)
+	}
+
+	return network
+}
+
+const buildNonCompliantSlackText = (params: {
+	chainId: string
+	chainSelectorName: string
+	protocol: Address
+	oracleRef: Hex
+	reporter: Address
+	reason: string
+	txHash: Hex
+	txUrl?: string
+	dedupeKey: string
+}): string => {
+	const lines = [
+		'*Oracle Hygiene Alert*',
+		'Status: NON_COMPLIANT',
+		`Network: ${params.chainSelectorName} (${params.chainId})`,
+		`Protocol: ${params.protocol}`,
+		`Oracle Ref: ${params.oracleRef}`,
+		`Reporter: ${params.reporter}`,
+		`Reason: ${params.reason || 'n/a'}`,
+		`Tx Hash: ${params.txHash}`,
+		`Dedupe Key: ${params.dedupeKey}`,
+		'Action: review the tx and remediate the oracle/feed configuration.',
+	]
+
+	if (params.txUrl) {
+		lines.push(`Explorer: ${params.txUrl}`)
+	}
+
+	return lines.join('\n')
+}
+
+const resolveSlackWebhookUrl = (runtime: Runtime<Config>): string | undefined => {
+	const slackConfig = runtime.config.notifications?.slack
+	if (!slackConfig || slackConfig.enabled === false) {
+		return undefined
+	}
+
+	if (slackConfig.webhookUrl) {
+		return slackConfig.webhookUrl
+	}
+
+	if (!slackConfig.webhookSecretId) {
+		return undefined
+	}
+
+	try {
+		const secret = runtime
+			.getSecret({
+				id: slackConfig.webhookSecretId,
+				namespace: slackConfig.webhookSecretNamespace || SLACK_SECRET_NAMESPACE_DEFAULT,
+			})
+			.result()
+		return secret.value
+	} catch (error) {
+		runtime.log(
+			`nonCompliantNotifier failed to load Slack webhook secret id=${slackConfig.webhookSecretId}: ${toErrorMessage(error)}`,
+		)
+		return undefined
+	}
+}
+
+const sendSlackNotification = (
+	runtime: Runtime<Config>,
+	webhookUrl: string,
+	payload: {
+		text: string
+	},
+): void => {
+	const runtimeForHttp = runtime as unknown as NodeRuntime<Config>
+	const httpClient = new HTTPClient()
+	const response = httpClient
+		.sendRequest(runtimeForHttp, {
+			url: webhookUrl,
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+			},
+			body: Buffer.from(JSON.stringify(payload), 'utf8').toString('base64'),
+		})
+		.result()
+
+	if (!ok(response)) {
+		throw new Error(`Slack webhook request failed status=${response.statusCode} body=${text(response)}`)
+	}
 }
 
 const readContractViaEvmClient = (
@@ -270,44 +409,6 @@ const getReportStatusFromCode = (statusCode: number | bigint): ReportStatus => {
 	return 'UNKNOWN'
 }
 
-const resolveRegistryAddress = (
-	runtime: Runtime<Config>,
-	evmClient: EVMClient,
-): Address | undefined => {
-	try {
-		const callData = encodeFunctionData({
-			abi: OracleRegistryReceiver,
-			functionName: 'REGISTRY',
-		})
-
-		const response = evmClient.callContract(runtime, {
-			call: encodeCallMsg({
-				from: zeroAddress,
-				to: runtime.config.evm.reportReceiverAddress as Address,
-				data: callData,
-			}),
-			blockNumber: LATEST_BLOCK_NUMBER,
-		})
-
-		const registryAddress = decodeFunctionResult({
-			abi: OracleRegistryReceiver,
-			functionName: 'REGISTRY',
-			data: bytesToHex(response.result().data),
-		}) as Address
-
-		if (!isAddress(registryAddress)) {
-			runtime.log(`idempotency registry lookup returned invalid address=${String(registryAddress)}`)
-			return undefined
-		}
-
-		runtime.log(`idempotency registry lookup succeeded registry=${registryAddress}`)
-		return registryAddress
-	} catch (error) {
-		runtime.log(`idempotency registry lookup failed: ${toErrorMessage(error)}; continuing with submits`)
-		return undefined
-	}
-}
-
 const hasMatchingReport = (
 	runtime: Runtime<Config>,
 	evmClient: EVMClient,
@@ -361,22 +462,96 @@ const hasMatchingReport = (
 	}
 }
 
+const onOracleStatusUpdatedLog = (runtime: Runtime<Config>, log: EVMLog): string => {
+	if (log.removed) {
+		runtime.log('nonCompliantNotifier skipped removed log')
+		return JSON.stringify({
+			notified: false,
+			reason: 'removed-log',
+		})
+	}
+
+	const network = resolveNetworkOrThrow(runtime.config)
+	const decoded = decodeOracleStatusUpdatedLog(log)
+
+	if (!decoded) {
+		runtime.log('nonCompliantNotifier skipped undecodable log')
+		return JSON.stringify({
+			notified: false,
+			reason: 'decode-failed',
+		})
+	}
+
+	if (decoded.status !== NON_COMPLIANT_STATUS_CODE) {
+		return JSON.stringify({
+			notified: false,
+			reason: 'status-not-non-compliant',
+		})
+	}
+
+	const txHash = bytesToHex(log.txHash) as Hex
+	const dedupeKey = toNotificationDedupeKey(network.chainId, txHash, log.index)
+
+	if (!notificationDedupeCache.remember(dedupeKey)) {
+		runtime.log(
+			`nonCompliantNotifier skipped duplicate event chainId=${network.chainId} txHash=${txHash} logIndex=${log.index}`,
+		)
+		return JSON.stringify({
+			notified: false,
+			reason: 'duplicate-event',
+			dedupeKey,
+		})
+	}
+
+	const webhookUrl = resolveSlackWebhookUrl(runtime)
+	if (!webhookUrl) {
+		runtime.log('nonCompliantNotifier skipped due to missing Slack webhook config')
+		return JSON.stringify({
+			notified: false,
+			reason: 'missing-webhook',
+			dedupeKey,
+		})
+	}
+
+	const txBaseUrl = resolveExplorerTxBaseUrl(network.chainId, runtime.config.evm.isTestnet)
+	const txUrl = txBaseUrl ? `${txBaseUrl}${txHash}` : undefined
+	const slackText = buildNonCompliantSlackText({
+		chainId: network.chainId,
+		chainSelectorName: runtime.config.evm.chainSelectorName,
+		protocol: decoded.protocol,
+		oracleRef: decoded.oracleRef,
+		reporter: decoded.reporter,
+		reason: decoded.reason,
+		txHash,
+		txUrl,
+		dedupeKey,
+	})
+
+	sendSlackNotification(runtime, webhookUrl, {
+		text: slackText,
+	})
+
+	runtime.log(
+		`nonCompliantNotifier sent alert chainId=${network.chainId} protocol=${decoded.protocol} oracleRef=${decoded.oracleRef} txHash=${txHash} dedupeKey=${dedupeKey}`,
+	)
+
+	return JSON.stringify({
+		notified: true,
+		channel: 'slack-webhook',
+		dedupeKey,
+		protocol: decoded.protocol,
+		oracleRef: decoded.oracleRef,
+		txHash,
+		txUrl,
+	})
+}
+
 const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Promise<string> => {
 	if (!payload.scheduledExecutionTime) {
 		throw new Error('Scheduled execution time is required')
 	}
 
-	const network = getNetwork({
-		chainFamily: 'evm',
-		chainSelectorName: runtime.config.evm.chainSelectorName,
-		isTestnet: runtime.config.evm.isTestnet,
-	})
-
-	if (!network) {
-		throw new Error(
-			`Network not found for chain selector name: ${runtime.config.evm.chainSelectorName}`,
-		)
-	}
+	const network = resolveNetworkOrThrow(runtime.config)
 
 	const evmClient = new EVMClient(network.chainSelector.selector)
 	const explorerTxBaseUrl = resolveExplorerTxBaseUrl(network.chainId, runtime.config.evm.isTestnet)
@@ -394,7 +569,7 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 
 	const verifierClient = createAggregatorVerifierClient(runtime, evmClient)
 	const shouldVerifyFeeds = runtime.config.verifyFeeds ?? true
-	const registryAddress = resolveRegistryAddress(runtime, evmClient)
+	const registryAddress = runtime.config.evm.registryAddress as Address
 	const targetStats: TargetRunStats[] = runtime.config.targets.map(() => ({
 		discoveredCandidates: 0,
 		verifiedFeeds: 0,
@@ -519,6 +694,11 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 
 const initWorkflow = (config: Config) => {
 	const cronTrigger = new CronCapability()
+	const network = resolveNetworkOrThrow(config)
+	const evmClient = new EVMClient(network.chainSelector.selector)
+	const oracleStatusUpdatedTrigger = evmClient.logTrigger(
+		buildOracleStatusUpdatedLogTriggerConfig(config.evm.registryAddress as Address),
+	)
 
 	return [
 		handler(
@@ -527,6 +707,7 @@ const initWorkflow = (config: Config) => {
 			}),
 			onCronTrigger,
 		),
+		handler(oracleStatusUpdatedTrigger, onOracleStatusUpdatedLog),
 	]
 }
 

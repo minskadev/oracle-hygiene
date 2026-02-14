@@ -1,5 +1,17 @@
 export const OracleRegistry = [
 	{
+		anonymous: false,
+		inputs: [
+			{ indexed: true, internalType: 'address', name: 'protocol', type: 'address' },
+			{ indexed: true, internalType: 'bytes32', name: 'oracleRef', type: 'bytes32' },
+			{ indexed: false, internalType: 'uint8', name: 'status', type: 'uint8' },
+			{ indexed: true, internalType: 'address', name: 'reporter', type: 'address' },
+			{ indexed: false, internalType: 'string', name: 'reason', type: 'string' },
+		],
+		name: 'OracleStatusUpdated',
+		type: 'event',
+	},
+	{
 		inputs: [
 			{ internalType: 'address', name: 'protocol', type: 'address' },
 			{ internalType: 'bytes32', name: 'oracleRef', type: 'bytes32' },

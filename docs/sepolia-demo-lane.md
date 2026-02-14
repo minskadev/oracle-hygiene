@@ -11,6 +11,7 @@ This runbook is intentionally placeholder-only. Replace each value with real out
 - `DEMO_PROTOCOL` address (or real protocol target address)
 - at least one `COMPLIANT` tx hash
 - at least one `NON_COMPLIANT` tx hash
+- Slack incoming webhook secret configured as `ORACLE_HYGIENE_SLACK_WEBHOOK_URL` in `cre/secrets.yaml`
 
 ## Fill-In Template
 
@@ -46,6 +47,12 @@ cre -e .env -T production-settings workflow simulate ./oracle-hygiene-scan \
 
 grep -Eo 'txHash=0x[0-9a-fA-F]{64}' /tmp/cre-sepolia.log | sort -u
 ```
+
+Confirm automated response path:
+
+1. Verify a `NON_COMPLIANT` tx hash appears in `/tmp/cre-sepolia.log`.
+2. Confirm a Slack alert was posted with `Network`, `Protocol`, `Oracle Ref`, `Reason`, and `Tx Hash`.
+3. Ensure duplicate notifications are suppressed for repeated processing of the same `chainId:txHash:logIndex`.
 
 ## Dashboard Share Link Template
 
