@@ -1,7 +1,7 @@
 # Demo Flow
 
 ## Goal
-Demonstrate end-to-end detection and onchain signaling of deprecated/unsafe oracle feed usage with a repeatable runbook.
+Demonstrate end-to-end detection and onchain signaling of unsafe oracle feed usage (including heartbeat staleness) with a repeatable runbook.
 
 ## Demo Day Commands
 
@@ -14,7 +14,7 @@ Demonstrate end-to-end detection and onchain signaling of deprecated/unsafe orac
 Checklist extraction:
 
 ```bash
-grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
 ```
 
 ### Sepolia path
@@ -33,7 +33,7 @@ Minimum artifacts to capture:
    Deprecated feeds can remain in production protocols and create hidden risk.
 
 2. Detection:
-   CRE workflow scans configured `targets`, resolves feed status, and classifies risk.
+   CRE workflow scans configured `targets`, verifies aggregators, and classifies risk via heartbeat freshness.
 
 3. Onchain signal:
    Workflow submits a report through `OracleRegistryReceiver` into `OracleRegistry`.

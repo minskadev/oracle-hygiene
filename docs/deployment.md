@@ -32,7 +32,7 @@ This command deploys the local stack, runs one CRE simulation tick, and prints c
 Show only checklist output:
 
 ```bash
-grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
 ```
 
 Expected values for judges:
@@ -40,6 +40,10 @@ Expected values for judges:
 - protocol address: `DEMO_PROTOCOL`
 - registry address: `ORACLE_REGISTRY`
 - receiver address: `ORACLE_REGISTRY_RECEIVER`
+- heartbeat fixture feeds: `STALE_HEARTBEAT_FEED`, `HEALTHY_HEARTBEAT_FEED`
+- heartbeat evidence counts: `HEARTBEAT_OK_COUNT`, `HEARTBEAT_EXCEEDED_COUNT`
+- deprecated fixture feed: `DEPRECATED_FEED`
+- deprecated evidence count: `DEPRECATED_FEED_COUNT`
 - tx hashes: one or more `TX_HASH=...`
 - dashboard URL/share link: `DASHBOARD_URL`, `DASHBOARD_SHARE_LINK`
 

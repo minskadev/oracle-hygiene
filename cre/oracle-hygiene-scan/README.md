@@ -53,6 +53,7 @@ Notes:
 * `abi-getter` adapter attempts these zero-arg address getters (best effort):
   `priceFeed()`, `oracle()`, `feed()`, `aggregator()`, `getPriceFeed()`, `chainlinkFeed()`.
 * `verifyFeeds` defaults to `true`; set `false` only for deterministic local demos that use a fake feed address.
+* Optional per-target override: `targets[].verifyFeeds` (boolean) overrides top-level `verifyFeeds` for that target.
 * Invalid addresses are skipped.
 * Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
 * Staleness uses per-feed heartbeat metadata from `cre/data/feeds/heartbeats/<chainId>.json`.

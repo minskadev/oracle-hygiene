@@ -4,7 +4,7 @@ A CRE-powered monitoring system that detects deprecated or unsafe Chainlink orac
 
 **Problem:** Protocols accidentally use deprecated or unsafe Chainlink oracle feeds  
 **Solution:** Automatically detect, flag, and emit onchain compliance signals  
-**Demo:** One protocol -> one deprecated feed -> onchain + dashboard alert
+**Demo:** One protocol -> one stale heartbeat feed + one deprecated feed + one healthy feed -> onchain + dashboard alert
 
 ## Demo Day Quickstart
 
@@ -20,6 +20,12 @@ The command prints a stable checklist block:
 - `ORACLE_REGISTRY=...`
 - `ORACLE_REGISTRY_RECEIVER=...`
 - `MOCK_CRE_FORWARDER=...`
+- `STALE_HEARTBEAT_FEED=...`
+- `HEALTHY_HEARTBEAT_FEED=...`
+- `DEPRECATED_FEED=...`
+- `HEARTBEAT_OK_COUNT=...`
+- `HEARTBEAT_EXCEEDED_COUNT=...`
+- `DEPRECATED_FEED_COUNT=...`
 - `TX_HASH=...` (one or more)
 - `DASHBOARD_URL=...`
 - `DASHBOARD_SHARE_LINK=...`
@@ -27,11 +33,12 @@ The command prints a stable checklist block:
 Extract only checklist lines:
 
 ```bash
-grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
 ```
 
 For Sepolia and full troubleshooting, use `docs/deployment.md`.
 For judge talk track and walkthrough timing, use `docs/judging-notes.md` and `docs/demo-flow.md`.
+For submission artifact capture, use `docs/submission-assets.md`.
 
 ## Repo Structure
 
