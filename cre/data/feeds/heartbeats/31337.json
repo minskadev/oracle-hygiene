@@ -1,0 +1,16 @@
+{
+  "heartbeats": [
+    {
+      "address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "heartbeatSeconds": 3600
+    },
+    {
+      "address": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "heartbeatSeconds": 3600
+    },
+    {
+      "address": "0xcccccccccccccccccccccccccccccccccccccccc",
+      "heartbeatSeconds": 3600
+    }
+  ]
+}

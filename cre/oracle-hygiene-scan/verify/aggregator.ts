@@ -40,14 +40,19 @@ export type AggregatorReadClient = {
 }
 
 type VerificationResult = {
-	ok: boolean
-	reason?: string
+	ok: false
+	reason: string
 }
 
-type LatestRoundDataResult = {
+export type LatestRoundDataResult = {
 	roundId: bigint
 	updatedAt: bigint
 	answeredInRound: bigint
+}
+
+type SuccessfulVerificationResult = {
+	ok: true
+	latestRoundData: LatestRoundDataResult
 }
 
 const sleep = async (ms: number): Promise<void> => {
@@ -211,7 +216,7 @@ const parseLatestRoundData = (value: unknown): LatestRoundDataResult | undefined
 export const isChainlinkAggregator = async (
 	publicClient: AggregatorReadClient,
 	candidateAddress: Address,
-): Promise<VerificationResult> => {
+): Promise<VerificationResult | SuccessfulVerificationResult> => {
 	const decimalsResult = await runReadContractWithRetry(publicClient, candidateAddress, 'decimals')
 	if (!decimalsResult.ok) {
 		return decimalsResult
@@ -263,5 +268,6 @@ export const isChainlinkAggregator = async (
 
 	return {
 		ok: true,
+		latestRoundData,
 	}
 }

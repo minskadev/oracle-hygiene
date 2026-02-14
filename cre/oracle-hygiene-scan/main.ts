@@ -25,7 +25,7 @@ import {
 import { z } from 'zod'
 import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
 import type { DiscoveryReadClient } from './discovery/adapters/types'
-import { getFeedStatus } from './feedStatus/source'
+import { getFeedStatus, type FeedFreshnessObservation } from './feedStatus/source'
 import { scanTargets } from './scan'
 import { isChainlinkAggregator, type AggregatorReadClient } from './verify/aggregator'
 
@@ -132,6 +132,48 @@ const toErrorMessage = (error: unknown): string => {
 	}
 
 	return String(error)
+}
+
+const nowUnixSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000))
+
+const toBigIntValue = (value: unknown): bigint | undefined => {
+	if (typeof value === 'bigint') {
+		return value
+	}
+
+	if (typeof value === 'number' && Number.isInteger(value)) {
+		return BigInt(value)
+	}
+
+	if (typeof value === 'string' && /^-?\d+$/.test(value)) {
+		return BigInt(value)
+	}
+
+	return undefined
+}
+
+const resolveObservationTimestampSeconds = (payload: CronPayload): bigint => {
+	const scheduledExecutionTime = payload.scheduledExecutionTime as unknown
+	if (typeof scheduledExecutionTime !== 'object' || scheduledExecutionTime === null) {
+		return nowUnixSeconds()
+	}
+
+	const bySecondsField = toBigIntValue(
+		(scheduledExecutionTime as { seconds?: unknown }).seconds,
+	)
+	if (bySecondsField !== undefined) {
+		return bySecondsField
+	}
+
+	const toDate = (scheduledExecutionTime as { toDate?: () => Date }).toDate
+	if (typeof toDate === 'function') {
+		const date = toDate()
+		if (date instanceof Date && !Number.isNaN(date.getTime())) {
+			return BigInt(Math.floor(date.getTime() / 1000))
+		}
+	}
+
+	return nowUnixSeconds()
 }
 
 const resolveExplorerTxBaseUrl = (chainId: string, isTestnet: boolean): string | undefined => {
@@ -394,6 +436,7 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 
 	const verifierClient = createAggregatorVerifierClient(runtime, evmClient)
 	const shouldVerifyFeeds = runtime.config.verifyFeeds ?? true
+	const observedAtSeconds = resolveObservationTimestampSeconds(payload)
 	const registryAddress = resolveRegistryAddress(runtime, evmClient)
 	const targetStats: TargetRunStats[] = runtime.config.targets.map(() => ({
 		discoveredCandidates: 0,
@@ -411,6 +454,7 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 
 	for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
 		const stats = targetStats[discoveredFeed.targetIndex]
+		let freshnessObservation: FeedFreshnessObservation | undefined
 		runtime.log(
 			`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
 		)
@@ -434,6 +478,10 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			runtime.log(
 				`feedVerification passed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} result=aggregatorV3`,
 			)
+			freshnessObservation = {
+				updatedAtSeconds: verification.latestRoundData.updatedAt,
+				observedAtSeconds,
+			}
 		} else {
 			runtime.log(
 				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false`,
@@ -444,9 +492,11 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			stats.verifiedFeeds += 1
 		}
 
-		const statusResult = getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress)
+		const statusResult = getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {
+			freshnessObservation,
+		})
 		runtime.log(
-			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} reason=${statusResult.reason} source=${statusResult.source}`,
+			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} code=${statusResult.code} reason=${statusResult.reason} source=${statusResult.source}`,
 		)
 
 		if (statusResult.status === 'UNKNOWN') {

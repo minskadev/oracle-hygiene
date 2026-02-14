@@ -6,7 +6,8 @@ Flow:
 
 1. Discover protocol/feed pairs from configured `targets` (`scanTargets`).
 2. Verify each discovered candidate feed with `isChainlinkAggregator(...)` before status lookup.
-3. Resolve each verified feed status via `getFeedStatus(chainId, feedAddress)`.
+3. Resolve each verified feed status via
+   `getFeedStatus(chainId, feedAddress, { freshnessObservation })`.
 4. Submit onchain reports for both `COMPLIANT` and `NON_COMPLIANT` feeds via existing receiver/report flow.
 
 `UNKNOWN` feeds are logged and skipped.
@@ -54,6 +55,9 @@ Notes:
 * `verifyFeeds` defaults to `true`; set `false` only for deterministic local demos that use a fake feed address.
 * Invalid addresses are skipped.
 * Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
+* Staleness uses per-feed heartbeat metadata from `cre/data/feeds/heartbeats/<chainId>.json`.
+* `latestRoundData().updatedAt` age is compared against `heartbeatSeconds`.
+* Non-compliance reasons are explicit codes, including `DEPRECATED_FEED` and `HEARTBEAT_EXCEEDED`.
 * Submission payload format is unchanged (`reportCompliant` / `reportNonCompliant` calldata).
 * Optional idempotency read is applied before submit:
   if current onchain report already matches the finding (`COMPLIANT`, or `NON_COMPLIANT` with same reason), submit is skipped.
