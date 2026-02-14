@@ -1,6 +1,6 @@
 # oracle-hygiene
 
-A CRE-powered monitoring system that detects deprecated or unsafe Chainlink oracle feed usage and emits onchain compliance signals.
+A CRE-powered monitoring system that detects risky Chainlink feed usage (deprecated feeds and heartbeat freshness violations) and emits onchain compliance signals.
 
 **Problem:** Protocols accidentally use deprecated or unsafe Chainlink oracle feeds  
 **Solution:** Automatically detect, flag, and emit onchain compliance signals  
@@ -36,9 +36,16 @@ Extract only checklist lines:
 grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
 ```
 
-For Sepolia and full troubleshooting, use `docs/deployment.md`.
+For Sepolia and full troubleshooting, use `docs/deployment.md` and `docs/sepolia-demo-lane.md`.
 For judge talk track and walkthrough timing, use `docs/judging-notes.md` and `docs/demo-flow.md`.
 For submission artifact capture, use `docs/submission-assets.md`.
+
+Sepolia deploy handoff scripts:
+
+- `./scripts/demo-sepolia.sh`
+- `./scripts/sepolia-deploy-and-handoff.sh`
+- `./scripts/sepolia-deploy-demo-targets.sh`
+- `./scripts/update-production-config-from-handoff.sh`
 
 ## Repo Structure
 

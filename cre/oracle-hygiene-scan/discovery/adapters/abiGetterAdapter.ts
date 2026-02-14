@@ -135,11 +135,23 @@ export const createAbiGetterAdapter = (deps: AdapterDeps): ProtocolDiscoveryAdap
 					debug(
 						`discoveryAdapter debug adapter=${ADAPTER_NAME} protocol=${protocolAddress} method=${getterName}() found=${normalized}`,
 					)
+
+					// Keep chain reads predictable under CRE call limits: one
+					// successful zero-arg getter is enough for demo/protocols
+					// where a single canonical feed getter exists.
+					break
 				} catch (error) {
 					debug(
 						`discoveryAdapter debug adapter=${ADAPTER_NAME} protocol=${protocolAddress} method=${getterName}() failed=${toErrorMessage(error)}`,
 					)
 				}
+			}
+
+			// Keep CRE read usage low on constrained environments: if any
+			// zero-arg getter already yielded feeds, skip list-style probing.
+			if (candidates.length > 0) {
+				deps.log(buildSummary(protocolAddress, context, candidates.length))
+				return candidates
 			}
 
 			try {

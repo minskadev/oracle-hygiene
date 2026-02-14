@@ -24,6 +24,9 @@ const STATUS_LABELS: Record<number, string> = {
   2: "NON_COMPLIANT",
 };
 
+const DEFAULT_LOG_CHUNK_SIZE = 50_000n;
+type OracleStatusEventAbi = typeof ORACLE_STATUS_UPDATED_V1 | typeof ORACLE_STATUS_UPDATED_V2;
+
 interface DecodedLog {
   oracleRef: Hex;
   status: number;
@@ -122,28 +125,112 @@ function toStatusLabel(status: number): string {
   return STATUS_LABELS[status] ?? `UNKNOWN(${status})`;
 }
 
+function toErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const details = (error as { details?: string }).details;
+    return details ? `${error.message} ${details}` : error.message;
+  }
+
+  if (typeof error === "string") {
+    return error;
+  }
+
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+function parseMaxBlockRange(error: unknown): bigint | null {
+  const message = toErrorMessage(error);
+  const match =
+    message.match(/maximum block range:\s*([0-9]+)/i) ??
+    message.match(/max(?:imum)? block range[^0-9]*([0-9]+)/i);
+  if (!match) {
+    return null;
+  }
+
+  try {
+    return BigInt(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+async function getLogsWithRangeFallback(
+  publicClient: ReturnType<typeof createPublicClient>,
+  params: {
+    address: Address;
+    event: OracleStatusEventAbi;
+    args: { protocol: Address };
+    fromBlock: bigint;
+    toBlock: bigint | "latest";
+  },
+): Promise<Log[]> {
+  const resolvedToBlock =
+    params.toBlock === "latest" ? await publicClient.getBlockNumber() : params.toBlock;
+
+  try {
+    return await publicClient.getLogs({
+      ...params,
+      toBlock: resolvedToBlock,
+    } as any);
+  } catch (error) {
+    const message = toErrorMessage(error).toLowerCase();
+    const isRangeError =
+      message.includes("maximum block range") || message.includes("exceed maximum block range");
+    if (!isRangeError) {
+      throw error;
+    }
+
+    const parsedRange = parseMaxBlockRange(error);
+    const chunkSize =
+      parsedRange && parsedRange > 0n ? parsedRange : DEFAULT_LOG_CHUNK_SIZE;
+
+    const logs: Log[] = [];
+    let chunkFrom = params.fromBlock;
+
+    while (chunkFrom <= resolvedToBlock) {
+      const chunkTo = chunkFrom + chunkSize - 1n;
+      const boundedChunkTo = chunkTo > resolvedToBlock ? resolvedToBlock : chunkTo;
+      const chunkLogs = await publicClient.getLogs({
+        ...params,
+        fromBlock: chunkFrom,
+        toBlock: boundedChunkTo,
+      } as any);
+      logs.push(...chunkLogs);
+      chunkFrom = boundedChunkTo + 1n;
+    }
+
+    return logs;
+  }
+}
+
 export async function fetchLatestOracleReports(params: {
   protocol: Address;
   rpcUrl: string;
   oracleRegistry: Address;
+  fromBlock?: bigint;
 }): Promise<OracleReportRow[]> {
   const publicClient = createPublicClient({
     transport: http(params.rpcUrl),
   });
+  const fromBlock = params.fromBlock ?? 0n;
 
   const [logsV1, logsV2] = await Promise.all([
-    publicClient.getLogs({
+    getLogsWithRangeFallback(publicClient, {
       address: params.oracleRegistry,
       event: ORACLE_STATUS_UPDATED_V1,
       args: { protocol: params.protocol },
-      fromBlock: 0n,
+      fromBlock,
       toBlock: "latest",
     }),
-    publicClient.getLogs({
+    getLogsWithRangeFallback(publicClient, {
       address: params.oracleRegistry,
       event: ORACLE_STATUS_UPDATED_V2,
       args: { protocol: params.protocol },
-      fromBlock: 0n,
+      fromBlock,
       toBlock: "latest",
     }),
   ]);

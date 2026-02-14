@@ -1,16 +1,15 @@
 # Oracle Hygiene Scan (CRE Workflow)
 
-This CRE workflow performs discovery + feed status resolution on each cron tick.
+This workflow runs discovery, feed verification, status classification, and onchain report submission on each cron tick.
 
 Flow:
 
 1. Discover protocol/feed pairs from configured `targets` (`scanTargets`).
-2. Verify each discovered candidate feed with `isChainlinkAggregator(...)` before status lookup.
-3. Resolve each verified feed status via
-   `getFeedStatus(chainId, feedAddress, { freshnessObservation })`.
-4. Submit onchain reports for both `COMPLIANT` and `NON_COMPLIANT` feeds via existing receiver/report flow.
-
-`UNKNOWN` feeds are logged and skipped.
+2. Optionally verify discovered feeds with `isChainlinkAggregator(...)` (`verifyFeeds`, default `true`).
+3. Resolve feed status with `getFeedStatus(chainId, feedAddress, { freshnessObservation })`.
+4. Skip `UNKNOWN` findings.
+5. Optionally skip unchanged onchain state (idempotency read).
+6. Submit `reportCompliant` / `reportNonCompliant` calldata via CRE report flow.
 
 ## Config shape
 
@@ -42,27 +41,44 @@ Flow:
       "adapter": {
         "type": "abi-getter"
       }
+    },
+    {
+      "chainId": 11155111,
+      "protocolAddress": "0x...",
+      "adapter": {
+        "type": "protocol",
+        "name": "demo"
+      }
     }
   ]
 }
 ```
 
-Notes:
+## Adapter behavior
 
-* `static` adapter emits configured `feeds` directly.
-* `abi-getter` adapter attempts these zero-arg address getters (best effort):
-  `priceFeed()`, `oracle()`, `feed()`, `aggregator()`, `getPriceFeed()`, `chainlinkFeed()`.
-* `verifyFeeds` defaults to `true`; set `false` only for deterministic local demos that use a fake feed address.
-* Optional per-target override: `targets[].verifyFeeds` (boolean) overrides top-level `verifyFeeds` for that target.
-* Invalid addresses are skipped.
-* Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
-* Staleness uses per-feed heartbeat metadata from `cre/data/feeds/heartbeats/<chainId>.json`.
-* `latestRoundData().updatedAt` age is compared against `heartbeatSeconds`.
-* Non-compliance reasons are explicit codes, including `DEPRECATED_FEED` and `HEARTBEAT_EXCEEDED`.
-* Submission payload format is unchanged (`reportCompliant` / `reportNonCompliant` calldata).
-* Optional idempotency read is applied before submit:
-  if current onchain report already matches the finding (`COMPLIANT`, or `NON_COMPLIANT` with same reason), submit is skipped.
-* Runtime logs include per-candidate discovery, verification result, classification (`status`, `reason`, `source`), skip reasons, and tx hash.
-* For supported testnets, tx logs include an explorer URL.
-* `cre/project.yaml` must point `staging-settings.experimental-chains[].forwarder` to a CRE forwarder contract.
-* For local Anvil simulation in this repo, use deployed `MockCREForwarder`.
+- `static`: emits configured `feeds` directly.
+- `abi-getter`: probes zero-arg address getters:
+  `priceFeed()`, `oracle()`, `feed()`, `aggregator()`, `chainlinkFeed()`, `getPriceFeed()`.
+  If at least one zero-arg getter resolves, list-style reads are skipped to reduce chain-read usage.
+  Otherwise it attempts list-style reads via `feedCount()` + `feeds(index)` (best effort, capped).
+- `protocol` (`name: "demo"`): probes `getFeedCount()`/`feedCount()` and `getFeedAtIndex(index)`/`feeds(index)`.
+
+## Classification behavior
+
+- Deprecated static list match -> `NON_COMPLIANT` (`DEPRECATED_FEED`) (highest precedence)
+- Heartbeat check with freshness observation ->
+  - `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`) when stale
+  - `COMPLIANT` (`HEARTBEAT_OK`) when fresh
+- Recommended static list match -> `COMPLIANT` (`RECOMMENDED_FEED`)
+- No match -> `UNKNOWN` (`FEED_NOT_FOUND`)
+
+`UNKNOWN` findings are logged and not submitted.
+
+## Notes
+
+- `verifyFeeds` defaults to `true`; set `false` only for deterministic demo targets that intentionally include non-contract or fake feed addresses.
+- Optional per-target override: `targets[].verifyFeeds` (boolean) overrides top-level `verifyFeeds`.
+- Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
+- Heartbeat metadata path: `cre/data/feeds/heartbeats/<chainId>.json`.
+- Idempotency skip: submit is skipped when existing onchain report already matches status/reason.
+- `cre/project.yaml` `staging-settings.experimental-chains[].forwarder` must point to a deployed forwarder (use `MockCREForwarder` for local Anvil runs).

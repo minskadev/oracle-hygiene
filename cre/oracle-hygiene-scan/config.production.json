@@ -4,26 +4,25 @@
   "evm": {
     "chainSelectorName": "ethereum-testnet-sepolia",
     "isTestnet": true,
-    "reportReceiverAddress": "0x1111111111111111111111111111111111111111",
+    "reportReceiverAddress": "0x85339619c2111FE0c8A7Bb8d5d6b1b8323c62F6A",
     "gasLimit": "800000"
   },
   "targets": [
     {
       "chainId": 11155111,
-      "protocolAddress": "0x2222222222222222222222222222222222222222",
-      "label": "sample-static-target-1",
+      "protocolAddress": "0xc2eD4f5c9a572323EcCbBd52Db45f791E9e17a2C",
+      "label": "sepolia-target-1",
       "adapter": {
-        "type": "static",
-        "feeds": ["0x3333333333333333333333333333333333333333"]
+        "type": "abi-getter"
       }
     },
     {
       "chainId": 11155111,
-      "protocolAddress": "0x4444444444444444444444444444444444444444",
-      "label": "sample-static-target-2",
+      "protocolAddress": "0x179Cc18df853a3a7582d960E2Bc149ba63d34F8C",
+      "label": "sepolia-target-2",
+      "verifyFeeds": false,
       "adapter": {
-        "type": "static",
-        "feeds": ["0x5555555555555555555555555555555555555555"]
+        "type": "abi-getter"
       }
     }
   ]

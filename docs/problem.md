@@ -1,31 +1,43 @@
-# Oracle Hygiene: Deprecated / Unsafe Feed Detection
+# Oracle Hygiene: Risk Detection for Feed Selection and Freshness
 
 ## Problem
-Protocols often integrate Chainlink data feeds once, then rarely revisit them. Over time, feeds can become **deprecated**, **superseded**, **migrated**, or otherwise **not recommended** for continued use. When a protocol keeps reading from an outdated feed, it can create silent risk:
 
-- incorrect or stale pricing data
-- unexpected aggregator behavior changes
-- integration drift (recommended feed moved, but protocol didn’t)
-- governance / ops teams don’t notice until after an incident
+Protocols often integrate Chainlink feeds once and rarely revisit them. Over time this can introduce silent risk:
 
-This is especially dangerous because everything appears "healthy" at the smart contract level: reads still return values and no alarms trigger.
+- feed address is deprecated or no longer recommended
+- feed freshness drifts beyond expected heartbeat
+- integration assumptions change while protocol code remains static
 
-## Why this matters (risk framing)
-“Oracle hygiene” is like dependency management for onchain systems:
-- dependencies change (feeds, recommended configs, metadata)
-- protocols do not automatically receive warnings
-- the result is latent technical debt that can become a security or economic incident
+At the contract level, reads may still succeed, so these failures are easy to miss until incident response.
+
+## Why this matters
+
+Oracle hygiene is dependency hygiene for onchain systems:
+
+- feed metadata changes over time
+- protocol integrations do not auto-upgrade
+- risk accumulates unless monitored continuously
+
+## Current implemented checks
+
+The current codebase automatically evaluates:
+
+1. Deprecated/non-recommended feeds from static status data.
+2. Heartbeat freshness using `latestRoundData().updatedAt` vs configured `heartbeatSeconds`.
 
 ## What success looks like
-A protocol operator (or risk team) should be able to:
-1. Point to a protocol address (or list of addresses)
-2. See which feeds it uses
-3. Know immediately if any are deprecated / not recommended
-4. Have an onchain compliance signal that downstream systems can monitor
 
-## Non-goals (for this hackathon)
-- Replacing the oracle system or delivering price data
-- Full protocol parsing for every possible architecture
-- Solving every oracle risk class (timeouts, deviation, L2 sequencer, etc.)
+A protocol operator or risk team can:
 
-This project focuses on one crisp thing: **detect and signal deprecated / unsafe oracle feed usage.**
+1. Point to protocol address(es).
+2. Discover feeds used by those targets.
+3. Receive machine-readable findings (`COMPLIANT` / `NON_COMPLIANT` with reason).
+4. Verify onchain evidence through `OracleRegistry` events and tx hashes.
+
+## Non-goals
+
+- replacing oracle infrastructure
+- protocol exploit simulation/economic modeling
+- universal protocol parser coverage
+
+This project is focused on monitoring and signaling, not prevention.

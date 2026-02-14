@@ -113,6 +113,7 @@ export default function DashboardPage() {
         protocol: protocolAddress,
         rpcUrl: networkResult.config.rpcUrl,
         oracleRegistry: networkResult.config.oracleRegistry,
+        fromBlock: networkResult.config.startBlock,
       });
 
       setReports(rows);
