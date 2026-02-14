@@ -48,7 +48,7 @@ contract DeployLocalDemoStack is Script {
         _logAddress("DEMO_ORACLE_REGISTRY_RECEIVER", address(receiver));
         _logAddress("DEMO_MOCK_CRE_FORWARDER", address(forwarder));
         _logAddress("DEMO_LENDING_PROTOCOL", address(demoProtocol));
-        _logAddress("DEMO_FEED_ADDRESS", DEMO_FEED);
+        _logAddress("DEMO_DEPRECATED_FEED_ADDRESS", DEMO_FEED);
         console2.log("DEMO_RECEIVER_ALLOWLISTED=", allowlistReceiver);
         _logAddress("DEMO_RECEIVER_TRUSTED_CALLER", trustedCaller);
     }

@@ -5,5 +5,10 @@
       "reason": "Demo: deprecated oracle feed used for local reproduction"
     }
   ],
-  "recommended": []
+  "recommended": [
+    {
+      "address": "0x4444444444444444444444444444444444444444",
+      "reason": "Demo: recommended oracle feed used for local reproduction"
+    }
+  ]
 }
