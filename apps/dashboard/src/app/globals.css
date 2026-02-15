@@ -166,13 +166,25 @@ table {
 
 thead th {
   text-align: left;
-  font-size: 0.82rem;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
   padding: 14px 16px;
   background: #f5f8fc;
   overflow-wrap: anywhere;
+}
+
+.header-title {
+  display: block;
+}
+
+.header-description {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: var(--muted);
 }
 
 tbody td {
@@ -205,7 +217,7 @@ thead th:nth-child(4) {
 }
 
 thead th:nth-child(5) {
-  width: 10%;
+  width: 20%;
 }
 
 thead th:nth-child(6) {
