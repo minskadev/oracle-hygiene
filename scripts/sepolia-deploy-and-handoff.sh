@@ -7,7 +7,7 @@ LOG_DIR="${LOG_DIR:-/tmp/oracle-hygiene-sepolia}"
 RUN_CRE_SMOKE="${RUN_CRE_SMOKE:-false}"
 RECEIVER_TRUSTED_CALLER="${RECEIVER_TRUSTED_CALLER:-0x0000000000000000000000000000000000000000}"
 ALLOWLIST_RECEIVER="${ALLOWLIST_RECEIVER:-true}"
-DASHBOARD_ENV_FILE="${DASHBOARD_ENV_FILE:-${ROOT_DIR}/apps/dashboard/.env}"
+DASHBOARD_ENV_FILE="${DASHBOARD_ENV_FILE:-${ROOT_DIR}/apps/dashboard/.env.local}"
 UPDATE_DASHBOARD_ENV="${UPDATE_DASHBOARD_ENV:-true}"
 EXPLORER_TX_BASE_URL="https://sepolia.etherscan.io/tx/"
 REGISTRY_BROADCAST_JSON="${ROOT_DIR}/broadcast/DeployOracleRegistryTestnet.s.sol/11155111/run-latest.json"
@@ -89,6 +89,25 @@ process.stdout.write(match?.transactionHash || '')
 NODE
 }
 
+extract_create_tx_block_from_broadcast_receipts() {
+  local json_file="$1"
+  local contract_address="$2"
+  node - "$json_file" "$contract_address" <<'NODE'
+const fs = require('fs')
+const [jsonPath, contractAddress] = process.argv.slice(2)
+const lower = contractAddress.toLowerCase()
+const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'))
+const receipts = Array.isArray(data.receipts) ? data.receipts : []
+const match = receipts.find((receipt) => typeof receipt.contractAddress === 'string' && receipt.contractAddress.toLowerCase() === lower)
+if (!match || typeof match.blockNumber !== 'string') {
+  process.stdout.write('')
+  process.exit(0)
+}
+const value = Number.parseInt(match.blockNumber, 16)
+process.stdout.write(Number.isFinite(value) ? String(value) : '')
+NODE
+}
+
 extract_call_tx_hash_to_address_from_broadcast_receipts() {
   local json_file="$1"
   local to_address="$2"
@@ -135,6 +154,7 @@ forge script script/DeployOracleRegistryTestnet.s.sol:DeployOracleRegistryTestne
 
 ORACLE_REGISTRY_ADDRESS="$(extract_registry_address "$REGISTRY_LOG")"
 ORACLE_REGISTRY_DEPLOY_TX_HASH="$(extract_tx_hash_from_log "$REGISTRY_LOG")"
+ORACLE_REGISTRY_DEPLOY_BLOCK=""
 
 if ! is_valid_address "$ORACLE_REGISTRY_ADDRESS"; then
   echo "Failed to parse OracleRegistry address from ${REGISTRY_LOG}" >&2
@@ -144,6 +164,10 @@ if [[ -f "$REGISTRY_BROADCAST_JSON" ]]; then
   parsed_hash="$(extract_create_tx_hash_from_broadcast_receipts "$REGISTRY_BROADCAST_JSON" "$ORACLE_REGISTRY_ADDRESS")"
   if [[ -n "$parsed_hash" ]]; then
     ORACLE_REGISTRY_DEPLOY_TX_HASH="$parsed_hash"
+  fi
+  parsed_block="$(extract_create_tx_block_from_broadcast_receipts "$REGISTRY_BROADCAST_JSON" "$ORACLE_REGISTRY_ADDRESS")"
+  if [[ -n "$parsed_block" ]]; then
+    ORACLE_REGISTRY_DEPLOY_BLOCK="$parsed_block"
   fi
 fi
 
@@ -237,6 +261,7 @@ UPDATED_AT_UTC=${UPDATED_AT_UTC}
 ORACLE_REGISTRY_ADDRESS=${ORACLE_REGISTRY_ADDRESS}
 ORACLE_REGISTRY_DEPLOY_TX_HASH=${ORACLE_REGISTRY_DEPLOY_TX_HASH}
 ORACLE_REGISTRY_DEPLOY_TX_URL=${ORACLE_REGISTRY_DEPLOY_TX_URL}
+ORACLE_REGISTRY_DEPLOY_BLOCK=${ORACLE_REGISTRY_DEPLOY_BLOCK}
 
 ORACLE_REGISTRY_RECEIVER=${ORACLE_REGISTRY_RECEIVER}
 ORACLE_REGISTRY_RECEIVER_DEPLOY_TX_HASH=${ORACLE_REGISTRY_RECEIVER_DEPLOY_TX_HASH}
@@ -255,6 +280,9 @@ if is_truthy "$UPDATE_DASHBOARD_ENV"; then
   touch "$DASHBOARD_ENV_FILE"
   upsert_env_var "$DASHBOARD_ENV_FILE" "NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY" "$ORACLE_REGISTRY_ADDRESS"
   upsert_env_var "$DASHBOARD_ENV_FILE" "NEXT_PUBLIC_SEPOLIA_RPC_URL" "$TESTNET_RPC_URL"
+  if [[ -n "$ORACLE_REGISTRY_DEPLOY_BLOCK" ]]; then
+    upsert_env_var "$DASHBOARD_ENV_FILE" "NEXT_PUBLIC_SEPOLIA_START_BLOCK" "$ORACLE_REGISTRY_DEPLOY_BLOCK"
+  fi
   echo "Updated dashboard env: ${DASHBOARD_ENV_FILE}"
 fi
 
