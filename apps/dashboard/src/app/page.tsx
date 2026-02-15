@@ -6,6 +6,39 @@ import { getAddress, isAddress } from "viem";
 import { getNetworkOptions, isNetworkKey, NetworkKey, resolveNetworkConfig } from "@/lib/networks";
 import { fetchLatestOracleReports, OracleReportRow } from "@/lib/oracleReports";
 
+const TABLE_COLUMNS = [
+  {
+    id: "oracleRef",
+    label: "Oracle Reference",
+    description: "Unique identifier for the oracle in this protocol.",
+  },
+  {
+    id: "feedAddress",
+    label: "Feed Address",
+    description: "Chainlink feed contract currently linked to this oracle.",
+  },
+  {
+    id: "status",
+    label: "Compliance Status",
+    description: "Latest OracleRegistry policy result.",
+  },
+  {
+    id: "updatedAt",
+    label: "Last Updated",
+    description: "When this status was last reported onchain.",
+  },
+  {
+    id: "reason",
+    label: "Reason",
+    description: "Machine-readable explanation for the status.",
+  },
+  {
+    id: "reporter",
+    label: "Reporter",
+    description: "Address that submitted the report.",
+  },
+] as const;
+
 function formatUnixSeconds(unixSeconds: bigint): string {
   const value = Number(unixSeconds);
   if (!Number.isFinite(value) || value <= 0) {
@@ -230,12 +263,12 @@ export default function DashboardPage() {
             <table>
               <thead>
                 <tr>
-                  <th>oracleRef</th>
-                  <th>feedAddress</th>
-                  <th>status</th>
-                  <th>updatedAt</th>
-                  <th>reason</th>
-                  <th>reporter</th>
+                  {TABLE_COLUMNS.map((column) => (
+                    <th key={column.id}>
+                      <span className="header-title">{column.label}</span>
+                      <span className="header-description">{column.description}</span>
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
