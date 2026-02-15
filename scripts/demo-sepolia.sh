@@ -7,10 +7,12 @@ TARGETS_FILE="${TARGETS_FILE:-${ROOT_DIR}/deployments/sepolia-demo-targets.env}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_DIR}/cre/oracle-hygiene-scan/config.production.json}"
 CRE_ENV_FILE="${CRE_ENV_FILE:-${ROOT_DIR}/cre/.env}"
 CRE_LOG_FILE="${CRE_LOG_FILE:-/tmp/oracle-hygiene-sepolia-demo.log}"
+DASHBOARD_ENV_FILE="${DASHBOARD_ENV_FILE:-${ROOT_DIR}/apps/dashboard/.env}"
 
 DEMO_DEPLOY_INFRA="${DEMO_DEPLOY_INFRA:-true}"
 DEMO_RUN_CRE="${DEMO_RUN_CRE:-true}"
 DEMO_SET_TARGET2_VERIFY_FALSE="${DEMO_SET_TARGET2_VERIFY_FALSE:-true}"
+DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
 
 EXPLORER_TX_BASE_URL="https://sepolia.etherscan.io/tx/"
 
@@ -116,6 +118,17 @@ fi
 # shellcheck disable=SC1090
 source "$HANDOFF_FILE"
 IFS=',' read -r TARGET_A TARGET_B <<< "$SEPOLIA_PROTOCOL_TARGETS"
+
+if is_truthy "$DEMO_UPDATE_DASHBOARD_ENV"; then
+  touch "$DASHBOARD_ENV_FILE"
+  if [[ -n "${ORACLE_REGISTRY_ADDRESS:-}" ]]; then
+    upsert_env_var "$DASHBOARD_ENV_FILE" "NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY" "$ORACLE_REGISTRY_ADDRESS"
+  fi
+  if [[ -n "${TESTNET_RPC_URL:-}" ]]; then
+    upsert_env_var "$DASHBOARD_ENV_FILE" "NEXT_PUBLIC_SEPOLIA_RPC_URL" "$TESTNET_RPC_URL"
+  fi
+  echo "Updated dashboard env: ${DASHBOARD_ENV_FILE}"
+fi
 
 echo
 echo "SEPOLIA_DEMO_DONE=true"

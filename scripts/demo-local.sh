@@ -8,11 +8,13 @@ DEMO_HEARTBEAT_SECONDS="${DEMO_HEARTBEAT_SECONDS:-1800}"
 DEMO_DEPRECATED_FEED_ADDRESS="0x3333333333333333333333333333333333333333"
 ANVIL_DEFAULT_PRIVATE_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 DASHBOARD_DIR="${ROOT_DIR}/apps/dashboard"
+DASHBOARD_ENV_FILE="${DASHBOARD_ENV_FILE:-${DASHBOARD_DIR}/.env}"
 DASHBOARD_HOST="${DASHBOARD_HOST:-127.0.0.1}"
 DASHBOARD_PORT="${DASHBOARD_PORT:-3000}"
 DASHBOARD_LOG_FILE="${DASHBOARD_LOG_FILE:-/tmp/oracle-hygiene-dashboard.log}"
 DASHBOARD_META_FILE="${DASHBOARD_META_FILE:-/tmp/oracle-hygiene-dashboard.meta}"
 DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
+DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
 
 PROJECT_YAML="${ROOT_DIR}/cre/project.yaml"
 WORKFLOW_CONFIG="${ROOT_DIR}/cre/oracle-hygiene-scan/config.staging.json"
@@ -61,6 +63,23 @@ require_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
     echo "Missing required command: $1" >&2
     exit 1
+  fi
+}
+
+upsert_env_var() {
+  local file="$1"
+  local key="$2"
+  local value="$3"
+  local tmp_file="${file}.tmp"
+
+  if grep -q "^${key}=" "$file"; then
+    awk -v key="$key" -v value="$value" '
+      $0 ~ "^" key "=" { print key "=" value; next }
+      { print }
+    ' "$file" > "$tmp_file"
+    mv "$tmp_file" "$file"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$file"
   fi
 }
 
@@ -117,6 +136,20 @@ stop_dashboard_listener() {
 extract_address() {
   local key="$1"
   grep -Eo "${key}=0x[0-9a-fA-F]{40}" "${DEPLOY_LOG_FILE}" | tail -n 1 | cut -d "=" -f 2
+}
+
+normalize_uint() {
+  local value
+  value="$(echo "$1" | tr -d '[:space:]')"
+  if [[ "$value" =~ ^0x[0-9a-fA-F]+$ ]]; then
+    printf '%d' "$((value))"
+    return 0
+  fi
+  if [[ "$value" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$value"
+    return 0
+  fi
+  return 1
 }
 
 require_cmd forge
@@ -280,17 +313,38 @@ cat > "${HEARTBEAT_FIXTURE}" <<EOF
   "heartbeats": [
     {
       "address": "${DEMO_STALE_HEARTBEAT_FEED}",
-      "heartbeatSeconds": ${DEMO_HEARTBEAT_SECONDS}
+      "heartbeatSeconds": PLACEHOLDER_HEARTBEAT_SECONDS
     },
     {
       "address": "${DEMO_HEALTHY_HEARTBEAT_FEED}",
-      "heartbeatSeconds": ${DEMO_HEARTBEAT_SECONDS}
+      "heartbeatSeconds": PLACEHOLDER_HEARTBEAT_SECONDS
     }
   ]
 }
 EOF
 
 START_BLOCK="$(cast block-number --rpc-url "${LOCAL_RPC_URL}")"
+SYSTEM_NOW_TS="$(date +%s)"
+CHAIN_NOW_TS_RAW="$(cast block latest --rpc-url "${LOCAL_RPC_URL}" --field timestamp 2>/dev/null || true)"
+CHAIN_NOW_TS="$(normalize_uint "${CHAIN_NOW_TS_RAW:-}" || true)"
+CHAIN_TIME_DRIFT_SECONDS=0
+DEMO_EFFECTIVE_HEARTBEAT_SECONDS="${DEMO_HEARTBEAT_SECONDS}"
+
+if [[ -n "${CHAIN_NOW_TS}" && "${SYSTEM_NOW_TS}" -gt "${CHAIN_NOW_TS}" ]]; then
+  CHAIN_TIME_DRIFT_SECONDS="$((SYSTEM_NOW_TS - CHAIN_NOW_TS))"
+  DEMO_EFFECTIVE_HEARTBEAT_SECONDS="$((DEMO_HEARTBEAT_SECONDS + CHAIN_TIME_DRIFT_SECONDS))"
+fi
+
+sed -i "s/PLACEHOLDER_HEARTBEAT_SECONDS/${DEMO_EFFECTIVE_HEARTBEAT_SECONDS}/g" "${HEARTBEAT_FIXTURE}"
+log "Heartbeat threshold seconds: base=${DEMO_HEARTBEAT_SECONDS} chain_drift=${CHAIN_TIME_DRIFT_SECONDS} effective=${DEMO_EFFECTIVE_HEARTBEAT_SECONDS}"
+
+if is_truthy "${DEMO_UPDATE_DASHBOARD_ENV}"; then
+  touch "${DASHBOARD_ENV_FILE}"
+  upsert_env_var "${DASHBOARD_ENV_FILE}" "NEXT_PUBLIC_LOCAL_RPC_URL" "${LOCAL_RPC_URL}"
+  upsert_env_var "${DASHBOARD_ENV_FILE}" "NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY" "${ORACLE_REGISTRY}"
+  upsert_env_var "${DASHBOARD_ENV_FILE}" "NEXT_PUBLIC_LOCAL_START_BLOCK" "${START_BLOCK}"
+  echo "Updated dashboard env: ${DASHBOARD_ENV_FILE}"
+fi
 
 log "Running CRE workflow once."
 cre -R "${ROOT_DIR}/cre" -e "${CRE_ENV_FILE}" -T staging-settings workflow simulate "${ROOT_DIR}/cre/oracle-hygiene-scan" \
@@ -326,6 +380,9 @@ echo "MOCK_CRE_FORWARDER=${MOCK_CRE_FORWARDER}"
 echo "STALE_HEARTBEAT_FEED=${DEMO_STALE_HEARTBEAT_FEED}"
 echo "HEALTHY_HEARTBEAT_FEED=${DEMO_HEALTHY_HEARTBEAT_FEED}"
 echo "DEPRECATED_FEED=${DEMO_DEPRECATED_FEED_ADDRESS}"
+echo "HEARTBEAT_SECONDS_BASE=${DEMO_HEARTBEAT_SECONDS}"
+echo "HEARTBEAT_SECONDS_EFFECTIVE=${DEMO_EFFECTIVE_HEARTBEAT_SECONDS}"
+echo "CHAIN_TIME_DRIFT_SECONDS=${CHAIN_TIME_DRIFT_SECONDS}"
 echo "HEARTBEAT_OK_COUNT=${HEARTBEAT_OK_COUNT}"
 echo "HEARTBEAT_EXCEEDED_COUNT=${HEARTBEAT_EXCEEDED_COUNT}"
 echo "DEPRECATED_FEED_COUNT=${DEPRECATED_FEED_COUNT}"

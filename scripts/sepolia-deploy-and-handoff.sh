@@ -7,6 +7,8 @@ LOG_DIR="${LOG_DIR:-/tmp/oracle-hygiene-sepolia}"
 RUN_CRE_SMOKE="${RUN_CRE_SMOKE:-false}"
 RECEIVER_TRUSTED_CALLER="${RECEIVER_TRUSTED_CALLER:-0x0000000000000000000000000000000000000000}"
 ALLOWLIST_RECEIVER="${ALLOWLIST_RECEIVER:-true}"
+DASHBOARD_ENV_FILE="${DASHBOARD_ENV_FILE:-${ROOT_DIR}/apps/dashboard/.env}"
+UPDATE_DASHBOARD_ENV="${UPDATE_DASHBOARD_ENV:-true}"
 EXPLORER_TX_BASE_URL="https://sepolia.etherscan.io/tx/"
 REGISTRY_BROADCAST_JSON="${ROOT_DIR}/broadcast/DeployOracleRegistryTestnet.s.sol/11155111/run-latest.json"
 RECEIVER_BROADCAST_JSON="${ROOT_DIR}/broadcast/DeployOracleRegistryReceiverTestnet.s.sol/11155111/run-latest.json"
@@ -36,6 +38,23 @@ require_env() {
   if [[ -z "${!name:-}" ]]; then
     echo "Missing required environment variable: ${name}" >&2
     exit 1
+  fi
+}
+
+upsert_env_var() {
+  local file="$1"
+  local key="$2"
+  local value="$3"
+  local tmp_file="${file}.tmp"
+
+  if grep -q "^${key}=" "$file"; then
+    awk -v key="$key" -v value="$value" '
+      $0 ~ "^" key "=" { print key "=" value; next }
+      { print }
+    ' "$file" > "$tmp_file"
+    mv "$tmp_file" "$file"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$file"
   fi
 }
 
@@ -231,6 +250,13 @@ REPORTER_ALLOWLIST_TX_URL=${REPORTER_ALLOWLIST_TX_URL}
 CRE_SMOKE_TX_HASH=${CRE_SMOKE_TX_HASH}
 CRE_SMOKE_TX_URL=${CRE_SMOKE_TX_URL}
 EOF2
+
+if is_truthy "$UPDATE_DASHBOARD_ENV"; then
+  touch "$DASHBOARD_ENV_FILE"
+  upsert_env_var "$DASHBOARD_ENV_FILE" "NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY" "$ORACLE_REGISTRY_ADDRESS"
+  upsert_env_var "$DASHBOARD_ENV_FILE" "NEXT_PUBLIC_SEPOLIA_RPC_URL" "$TESTNET_RPC_URL"
+  echo "Updated dashboard env: ${DASHBOARD_ENV_FILE}"
+fi
 
 echo "Wrote handoff artifact: ${ARTIFACT_FILE}"
 echo "ORACLE_REGISTRY_ADDRESS=${ORACLE_REGISTRY_ADDRESS}"
