@@ -51,6 +51,13 @@ export interface OracleReportRow {
   logIndex: bigint;
 }
 
+interface FetchOracleReportsParams {
+  protocol: Address;
+  rpcUrl: string;
+  oracleRegistry: Address;
+  fromBlock?: bigint;
+}
+
 function toBigInt(value: bigint | number | null | undefined): bigint {
   if (typeof value === "bigint") {
     return value;
@@ -210,12 +217,46 @@ async function getLogsWithRangeFallback(
   }
 }
 
-export async function fetchLatestOracleReports(params: {
-  protocol: Address;
-  rpcUrl: string;
-  oracleRegistry: Address;
-  fromBlock?: bigint;
-}): Promise<OracleReportRow[]> {
+function compareByBlockAndLogDesc(
+  a: { blockNumber: bigint; logIndex: bigint },
+  b: { blockNumber: bigint; logIndex: bigint },
+): number {
+  if (a.blockNumber === b.blockNumber) {
+    if (a.logIndex === b.logIndex) {
+      return 0;
+    }
+    return a.logIndex > b.logIndex ? -1 : 1;
+  }
+  return a.blockNumber > b.blockNumber ? -1 : 1;
+}
+
+function toOracleReportRows(
+  entries: DecodedLog[],
+  blockTimestampByNumber: Map<bigint, bigint>,
+): OracleReportRow[] {
+  return entries
+    .map((entry) => {
+      const updatedAt = entry.updatedAt ?? blockTimestampByNumber.get(entry.blockNumber) ?? 0n;
+      return {
+        oracleRef: entry.oracleRef,
+        feedAddress: decodeFeedAddress(entry.oracleRef),
+        status: entry.status,
+        statusLabel: toStatusLabel(entry.status),
+        updatedAt,
+        reason: entry.reason.length > 0 ? entry.reason : "-",
+        reporter: entry.reporter,
+        txHash: entry.txHash,
+        blockNumber: entry.blockNumber,
+        logIndex: entry.logIndex,
+      };
+    })
+    .sort(compareByBlockAndLogDesc);
+}
+
+async function fetchDecodedOracleStatusLogs(params: FetchOracleReportsParams): Promise<{
+  decodedLogs: DecodedLog[];
+  blockTimestampByNumber: Map<bigint, bigint>;
+}> {
   const publicClient = createPublicClient({
     transport: http(params.rpcUrl),
   });
@@ -239,28 +280,17 @@ export async function fetchLatestOracleReports(params: {
   ]);
 
   const rawLogs: Log[] = [...logsV1, ...logsV2];
-  const latestByOracleRef = new Map<string, DecodedLog>();
-
-  for (const log of rawLogs) {
-    const decoded = decodeOracleStatusUpdated(log);
-    if (!decoded) {
-      continue;
-    }
-
-    const key = decoded.oracleRef.toLowerCase();
-    const current = latestByOracleRef.get(key);
-    if (!current || isNewer(decoded, current)) {
-      latestByOracleRef.set(key, decoded);
-    }
+  const decodedLogs = rawLogs
+    .map((log) => decodeOracleStatusUpdated(log))
+    .filter((entry): entry is DecodedLog => entry !== null);
+  if (decodedLogs.length === 0) {
+    return {
+      decodedLogs: [],
+      blockTimestampByNumber: new Map<bigint, bigint>(),
+    };
   }
-
-  if (latestByOracleRef.size === 0) {
-    return [];
-  }
-
-  const latest = Array.from(latestByOracleRef.values());
   const uniqueBlocks = Array.from(
-    new Set(latest.map((entry) => entry.blockNumber.toString())),
+    new Set(decodedLogs.map((entry) => entry.blockNumber.toString())),
     (value) => BigInt(value),
   );
 
@@ -272,29 +302,38 @@ export async function fetchLatestOracleReports(params: {
     }),
   );
 
-  return latest
-    .map((entry) => {
-      const updatedAt = entry.updatedAt ?? blockTimestampByNumber.get(entry.blockNumber) ?? 0n;
-      return {
-        oracleRef: entry.oracleRef,
-        feedAddress: decodeFeedAddress(entry.oracleRef),
-        status: entry.status,
-        statusLabel: toStatusLabel(entry.status),
-        updatedAt,
-        reason: entry.reason.length > 0 ? entry.reason : "-",
-        reporter: entry.reporter,
-        txHash: entry.txHash,
-        blockNumber: entry.blockNumber,
-        logIndex: entry.logIndex,
-      };
-    })
-    .sort((a, b) => {
-      if (a.blockNumber === b.blockNumber) {
-        if (a.logIndex === b.logIndex) {
-          return 0;
-        }
-        return a.logIndex > b.logIndex ? -1 : 1;
-      }
-      return a.blockNumber > b.blockNumber ? -1 : 1;
-    });
+  return {
+    decodedLogs,
+    blockTimestampByNumber,
+  };
+}
+
+export async function fetchLatestOracleReports(
+  params: FetchOracleReportsParams,
+): Promise<OracleReportRow[]> {
+  const { decodedLogs, blockTimestampByNumber } = await fetchDecodedOracleStatusLogs(params);
+  if (decodedLogs.length === 0) {
+    return [];
+  }
+
+  const latestByOracleRef = new Map<string, DecodedLog>();
+  for (const entry of decodedLogs) {
+    const key = entry.oracleRef.toLowerCase();
+    const current = latestByOracleRef.get(key);
+    if (!current || isNewer(entry, current)) {
+      latestByOracleRef.set(key, entry);
+    }
+  }
+
+  return toOracleReportRows(Array.from(latestByOracleRef.values()), blockTimestampByNumber);
+}
+
+export async function fetchOracleReportHistory(
+  params: FetchOracleReportsParams,
+): Promise<OracleReportRow[]> {
+  const { decodedLogs, blockTimestampByNumber } = await fetchDecodedOracleStatusLogs(params);
+  if (decodedLogs.length === 0) {
+    return [];
+  }
+  return toOracleReportRows(decodedLogs, blockTimestampByNumber);
 }

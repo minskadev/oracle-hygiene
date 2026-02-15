@@ -178,6 +178,36 @@ a {
   flex-wrap: wrap;
 }
 
+.history-strip {
+  margin: 0 24px 14px;
+  border: 1px solid #c9d9ea;
+  background: #f4f8fe;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.history-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.history-toggle input {
+  width: 15px;
+  height: 15px;
+}
+
+.history-strip p {
+  margin: 0;
+  color: #3b5f7d;
+  font-size: 0.85rem;
+}
+
 .message {
   margin: 0 24px 12px;
   padding: 10px 12px;
@@ -403,6 +433,11 @@ code {
   .summary-grid {
     padding-left: 14px;
     padding-right: 14px;
+  }
+
+  .history-strip {
+    margin-left: 14px;
+    margin-right: 14px;
   }
 
   .control-row {

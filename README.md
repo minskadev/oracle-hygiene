@@ -4,7 +4,7 @@ A CRE-powered monitoring system that detects risky Chainlink feed usage (depreca
 
 **Problem:** Protocols accidentally use deprecated or unsafe Chainlink oracle feeds  
 **Solution:** Automatically detect, flag, and emit onchain compliance signals  
-**Demo:** One protocol -> one stale heartbeat feed + one deprecated feed + one healthy feed -> onchain + dashboard alert
+**Demo:** One protocol -> detect stale+deprecated risk -> apply deterministic remediation -> verify onchain status delta + dashboard evidence
 
 ## Demo Day Quickstart
 
@@ -26,6 +26,13 @@ The command prints a stable checklist block:
 - `HEARTBEAT_OK_COUNT=...`
 - `HEARTBEAT_EXCEEDED_COUNT=...`
 - `DEPRECATED_FEED_COUNT=...`
+- `PHASE1_COMPLIANT_COUNT=...`
+- `PHASE1_NON_COMPLIANT_COUNT=...`
+- `REMEDIATION_REPLAY=true|false`
+- `REMEDIATION_TX_HASH=...` (when replay enabled)
+- `PHASE2_COMPLIANT_COUNT=...` (when replay enabled)
+- `PHASE2_NON_COMPLIANT_COUNT=...` (when replay enabled)
+- `REMEDIATION_STATUS_DELTA=...` (when replay enabled)
 - `TX_HASH=...` (one or more)
 - `DASHBOARD_URL=...`
 - `DASHBOARD_SHARE_LINK=...`
@@ -33,7 +40,7 @@ The command prints a stable checklist block:
 Extract only checklist lines:
 
 ```bash
-grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|PHASE1_COMPLIANT_COUNT=|PHASE1_NON_COMPLIANT_COUNT=|REMEDIATION_REPLAY=|REMEDIATION_TX_HASH=|PHASE2_COMPLIANT_COUNT=|PHASE2_NON_COMPLIANT_COUNT=|HEARTBEAT_OK_COUNT_AFTER=|HEARTBEAT_EXCEEDED_COUNT_AFTER=|DEPRECATED_FEED_COUNT_AFTER=|REMEDIATION_STATUS_DELTA=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
 ```
 
 For Sepolia and full troubleshooting, use `docs/deployment.md` and `docs/sepolia-demo-lane.md`.

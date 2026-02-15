@@ -4,45 +4,63 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { getAddress, isAddress } from "viem";
 import { getNetworkOptions, isNetworkKey, NetworkKey, resolveNetworkConfig } from "@/lib/networks";
-import { fetchLatestOracleReports, OracleReportRow } from "@/lib/oracleReports";
+import {
+  fetchLatestOracleReports,
+  fetchOracleReportHistory,
+  OracleReportRow,
+} from "@/lib/oracleReports";
 
-const TABLE_COLUMNS = [
-  {
-    id: "oracleRef",
-    label: "Oracle Reference",
-    description: "Unique identifier for the oracle in this protocol.",
-  },
-  {
-    id: "feedAddress",
-    label: "Feed Address",
-    description: "Chainlink feed contract currently linked to this oracle.",
-  },
-  {
-    id: "status",
-    label: "Compliance Status",
-    description: "Latest OracleRegistry policy result.",
-  },
-  {
-    id: "updatedAt",
-    label: "Last Updated",
-    description: "When this status was last reported onchain.",
-  },
-  {
-    id: "reason",
-    label: "Reason",
-    description: "Reason code and parsed details.",
-  },
-  {
-    id: "reporter",
-    label: "Reporter",
-    description: "Address that submitted the report.",
-  },
-  {
-    id: "txHash",
-    label: "Transaction",
-    description: "Latest tx hash for this status update.",
-  },
-] as const;
+interface TableColumn {
+  id: string;
+  label: string;
+  description: string;
+}
+
+function getTableColumns(showHistory: boolean): TableColumn[] {
+  return [
+    {
+      id: "oracleRef",
+      label: "Oracle Reference",
+      description: "Unique identifier for the oracle in this protocol.",
+    },
+    {
+      id: "feedAddress",
+      label: "Feed Address",
+      description: "Chainlink feed contract currently linked to this oracle.",
+    },
+    {
+      id: "status",
+      label: "Compliance Status",
+      description: showHistory
+        ? "Status at the time this report event was submitted."
+        : "Latest OracleRegistry policy result.",
+    },
+    {
+      id: "updatedAt",
+      label: "Last Updated",
+      description: showHistory
+        ? "Timestamp captured for this specific onchain report event."
+        : "When this status was last reported onchain.",
+    },
+    {
+      id: "reason",
+      label: "Reason",
+      description: "Reason code and parsed details.",
+    },
+    {
+      id: "reporter",
+      label: "Reporter",
+      description: "Address that submitted the report.",
+    },
+    {
+      id: "txHash",
+      label: "Transaction",
+      description: showHistory
+        ? "Transaction hash that produced this report event."
+        : "Latest tx hash for this status update.",
+    },
+  ];
+}
 
 type LoadMode = "manual" | "auto";
 
@@ -143,6 +161,7 @@ export default function DashboardPage() {
   const [protocol, setProtocol] = useState("");
   const [network, setNetwork] = useState<NetworkKey>("local");
   const [isDemoMode, setIsDemoMode] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [reports, setReports] = useState<OracleReportRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -164,6 +183,7 @@ export default function DashboardPage() {
     }
 
     setIsDemoMode(isTruthyParam(urlParams.get("demo")));
+    setShowHistory(isTruthyParam(urlParams.get("history")));
 
     const networkParam = urlParams.get("network");
     if (isNetworkKey(networkParam)) {
@@ -186,6 +206,7 @@ export default function DashboardPage() {
   const canLoad = !loading && protocol.trim().length > 0 && protocolValidation === null;
   const networkResult = useMemo(() => resolveNetworkConfig(network), [network]);
   const explorerTxBaseUrl = networkResult.ok ? networkResult.config.explorerTxBaseUrl : undefined;
+  const tableColumns = useMemo(() => getTableColumns(showHistory), [showHistory]);
 
   const summary = useMemo(() => {
     const total = reports.length;
@@ -229,7 +250,7 @@ export default function DashboardPage() {
   }, [reports]);
 
   const loadReports = useCallback(
-    async (mode: LoadMode) => {
+    async (_mode: LoadMode) => {
       setInfo(null);
       setError(null);
 
@@ -260,14 +281,24 @@ export default function DashboardPage() {
         if (isDemoMode) {
           params.set("demo", "1");
         }
+        if (showHistory) {
+          params.set("history", "1");
+        }
         router.replace(`${pathname}?${params.toString()}`);
 
-        const rows = await fetchLatestOracleReports({
-          protocol: protocolAddress,
-          rpcUrl: networkResult.config.rpcUrl,
-          oracleRegistry: networkResult.config.oracleRegistry,
-          fromBlock: networkResult.config.startBlock,
-        });
+        const rows = showHistory
+          ? await fetchOracleReportHistory({
+              protocol: protocolAddress,
+              rpcUrl: networkResult.config.rpcUrl,
+              oracleRegistry: networkResult.config.oracleRegistry,
+              fromBlock: networkResult.config.startBlock,
+            })
+          : await fetchLatestOracleReports({
+              protocol: protocolAddress,
+              rpcUrl: networkResult.config.rpcUrl,
+              oracleRegistry: networkResult.config.oracleRegistry,
+              fromBlock: networkResult.config.startBlock,
+            });
 
         setReports(rows);
         setHasLoaded(true);
@@ -280,7 +311,7 @@ export default function DashboardPage() {
         setLoading(false);
       }
     },
-    [isDemoMode, network, networkResult, pathname, protocol, router],
+    [isDemoMode, network, networkResult, pathname, protocol, router, showHistory],
   );
 
   useEffect(() => {
@@ -293,14 +324,14 @@ export default function DashboardPage() {
       return;
     }
 
-    const key = `${network}:${getAddress(protocolValue)}:${isDemoMode ? "demo" : "standard"}`;
+    const key = `${network}:${getAddress(protocolValue)}:${isDemoMode ? "demo" : "standard"}:${showHistory ? "history" : "latest"}`;
     if (autoLoadKey.current === key) {
       return;
     }
 
     autoLoadKey.current = key;
     void loadReports("auto");
-  }, [isDemoMode, loadReports, network, protocol, queryHydrated]);
+  }, [isDemoMode, loadReports, network, protocol, queryHydrated, showHistory]);
 
   const handleCopyShareLink = async () => {
     setInfo(null);
@@ -321,6 +352,9 @@ export default function DashboardPage() {
     shareParams.set("network", network);
     if (isDemoMode) {
       shareParams.set("demo", "1");
+    }
+    if (showHistory) {
+      shareParams.set("history", "1");
     }
 
     const url = `${window.location.origin}${pathname}?${shareParams.toString()}`;
@@ -347,6 +381,29 @@ export default function DashboardPage() {
     if (enabled) {
       params.set("demo", "1");
     }
+    if (showHistory) {
+      params.set("history", "1");
+    }
+    router.replace(`${pathname}?${params.toString()}`);
+  };
+
+  const toggleShowHistory = (enabled: boolean) => {
+    setInfo(null);
+    setError(null);
+    setShowHistory(enabled);
+
+    const params = new URLSearchParams();
+    const protocolValue = protocol.trim();
+    if (isAddress(protocolValue)) {
+      params.set("protocol", getAddress(protocolValue));
+    }
+    params.set("network", network);
+    if (isDemoMode) {
+      params.set("demo", "1");
+    }
+    if (enabled) {
+      params.set("history", "1");
+    }
     router.replace(`${pathname}?${params.toString()}`);
   };
 
@@ -356,7 +413,7 @@ export default function DashboardPage() {
         <div className="card-header">
           <h1>Oracle Hygiene Dashboard</h1>
           <p>
-            Mission Control view for the latest oracle compliance reports from OracleRegistry events.
+            Mission Control view for oracle compliance reports from OracleRegistry events.
           </p>
         </div>
 
@@ -441,6 +498,22 @@ export default function DashboardPage() {
           </form>
         )}
 
+        <div className="history-strip">
+          <label className="history-toggle">
+            <input
+              type="checkbox"
+              checked={showHistory}
+              onChange={(event) => toggleShowHistory(event.target.checked)}
+            />
+            <span>Show history (before/after remediation events)</span>
+          </label>
+          <p>
+            {showHistory
+              ? "Displaying full status transition history per oracle reference."
+              : "Displaying only the latest status per oracle reference."}
+          </p>
+        </div>
+
         {error ? <p className="message message-error">{error}</p> : null}
         {info ? <p className="message message-info">{info}</p> : null}
 
@@ -448,7 +521,11 @@ export default function DashboardPage() {
           <article className={`summary-card summary-card-score ${toRiskScoreClass(summary.riskScore)}`}>
             <span className="summary-label">Risk Score</span>
             <span className="summary-value">{summary.riskScore === null ? "-" : `${summary.riskScore}/100`}</span>
-            <span className="summary-subtitle">Higher is safer. Computed from current report mix.</span>
+            <span className="summary-subtitle">
+              {showHistory
+                ? "Higher is safer. Computed from visible historical rows."
+                : "Higher is safer. Computed from current report mix."}
+            </span>
           </article>
           <article className="summary-card">
             <span className="summary-label">Non-Compliant</span>
@@ -472,7 +549,11 @@ export default function DashboardPage() {
         </section>
 
         {hasLoaded && reports.length === 0 && !error ? (
-          <p className="empty-state">No reports found for this protocol.</p>
+          <p className="empty-state">
+            {showHistory
+              ? "No report history found for this protocol."
+              : "No reports found for this protocol."}
+          </p>
         ) : null}
 
         {reports.length > 0 ? (
@@ -480,7 +561,7 @@ export default function DashboardPage() {
             <table>
               <thead>
                 <tr>
-                  {TABLE_COLUMNS.map((column) => (
+                  {tableColumns.map((column) => (
                     <th key={column.id}>
                       <span className="header-title">{column.label}</span>
                       <span className="header-description">{column.description}</span>
