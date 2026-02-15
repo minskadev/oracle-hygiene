@@ -15,6 +15,7 @@ DASHBOARD_LOG_FILE="${DASHBOARD_LOG_FILE:-/tmp/oracle-hygiene-dashboard.log}"
 DASHBOARD_META_FILE="${DASHBOARD_META_FILE:-/tmp/oracle-hygiene-dashboard.meta}"
 DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
+DEMO_RUN_REMEDIATION_REPLAY="${DEMO_RUN_REMEDIATION_REPLAY:-true}"
 
 PROJECT_YAML="${ROOT_DIR}/cre/project.yaml"
 WORKFLOW_CONFIG="${ROOT_DIR}/cre/oracle-hygiene-scan/config.staging.json"
@@ -28,6 +29,7 @@ HEARTBEAT_BACKUP=""
 DEPLOY_LOG_FILE=""
 CRE_ENV_FILE=""
 CRE_OUTPUT_FILE=""
+CRE_OUTPUT_FILE_AFTER=""
 
 log() {
   echo "[demo-local] $*"
@@ -54,7 +56,7 @@ cleanup() {
         ;;
     esac
   fi
-  rm -f "${PROJECT_BACKUP}" "${CONFIG_BACKUP}" "${HEARTBEAT_BACKUP}" "${DEPLOY_LOG_FILE}" "${CRE_ENV_FILE}" "${CRE_OUTPUT_FILE}" || true
+  rm -f "${PROJECT_BACKUP}" "${CONFIG_BACKUP}" "${HEARTBEAT_BACKUP}" "${DEPLOY_LOG_FILE}" "${CRE_ENV_FILE}" "${CRE_OUTPUT_FILE}" "${CRE_OUTPUT_FILE_AFTER}" || true
 }
 
 trap cleanup EXIT
@@ -152,6 +154,18 @@ normalize_uint() {
   return 1
 }
 
+extract_status_summary_value() {
+  local file="$1"
+  local key="$2"
+  local summary_line
+  summary_line="$(grep 'statusSummary ' "${file}" | tail -n 1 || true)"
+  if [[ -z "${summary_line}" ]]; then
+    return 1
+  fi
+
+  echo "${summary_line}" | sed -nE "s/.*${key}=([0-9]+).*/\1/p"
+}
+
 require_cmd forge
 require_cmd cast
 require_cmd cre
@@ -166,6 +180,7 @@ HEARTBEAT_BACKUP="$(mktemp /tmp/oracle-hygiene-heartbeats.XXXXXX.json)"
 DEPLOY_LOG_FILE="$(mktemp /tmp/oracle-hygiene-deploy-log.XXXXXX.log)"
 CRE_ENV_FILE="$(mktemp /tmp/oracle-hygiene-cre-env.XXXXXX)"
 CRE_OUTPUT_FILE="$(mktemp /tmp/oracle-hygiene-cre-output.XXXXXX.log)"
+CRE_OUTPUT_FILE_AFTER="$(mktemp /tmp/oracle-hygiene-cre-output-after.XXXXXX.log)"
 
 cp "${PROJECT_YAML}" "${PROJECT_BACKUP}"
 cp "${WORKFLOW_CONFIG}" "${CONFIG_BACKUP}"
@@ -369,6 +384,78 @@ if [[ "${HEARTBEAT_OK_COUNT}" -eq 0 || "${HEARTBEAT_EXCEEDED_COUNT}" -eq 0 || "$
   exit 1
 fi
 
+PHASE1_COMPLIANT_COUNT="$(extract_status_summary_value "${CRE_OUTPUT_FILE}" compliant || true)"
+PHASE1_NON_COMPLIANT_COUNT="$(extract_status_summary_value "${CRE_OUTPUT_FILE}" nonCompliant || true)"
+if [[ -z "${PHASE1_COMPLIANT_COUNT}" || -z "${PHASE1_NON_COMPLIANT_COUNT}" ]]; then
+  echo "Missing statusSummary metrics in first CRE output." >&2
+  exit 1
+fi
+
+REMEDIATION_TX_HASH=""
+PHASE2_COMPLIANT_COUNT=""
+PHASE2_NON_COMPLIANT_COUNT=""
+HEARTBEAT_EXCEEDED_COUNT_AFTER=""
+HEARTBEAT_OK_COUNT_AFTER=""
+DEPRECATED_FEED_COUNT_AFTER=""
+
+if is_truthy "${DEMO_RUN_REMEDIATION_REPLAY}"; then
+  REMEDIATION_UPDATED_AT_RAW="$(cast block latest --rpc-url "${LOCAL_RPC_URL}" --field timestamp 2>/dev/null || true)"
+  REMEDIATION_UPDATED_AT="$(normalize_uint "${REMEDIATION_UPDATED_AT_RAW:-}" || true)"
+  if [[ -z "${REMEDIATION_UPDATED_AT}" ]]; then
+    REMEDIATION_UPDATED_AT="$(date +%s)"
+  fi
+
+  log "Applying remediation on stale heartbeat feed by setting updatedAt=${REMEDIATION_UPDATED_AT}."
+  REMEDIATION_SEND_OUTPUT="$(
+    cast send "${DEMO_STALE_HEARTBEAT_FEED}" "setUpdatedAt(uint256)" "${REMEDIATION_UPDATED_AT}" \
+      --rpc-url "${LOCAL_RPC_URL}" \
+      --private-key "${LOCAL_DEPLOY_PRIVATE_KEY}" 2>&1
+  )"
+  REMEDIATION_TX_HASH="$(echo "${REMEDIATION_SEND_OUTPUT}" | grep -Eo '0x[0-9a-fA-F]{64}' | head -n 1 || true)"
+  if [[ -z "${REMEDIATION_TX_HASH}" ]]; then
+    echo "Failed to parse remediation tx hash." >&2
+    echo "${REMEDIATION_SEND_OUTPUT}" >&2
+    exit 1
+  fi
+
+  log "Running CRE workflow second pass after remediation."
+  cre -R "${ROOT_DIR}/cre" -e "${CRE_ENV_FILE}" -T staging-settings workflow simulate "${ROOT_DIR}/cre/oracle-hygiene-scan" \
+    --broadcast \
+    --non-interactive \
+    --trigger-index 0 | tee "${CRE_OUTPUT_FILE_AFTER}"
+
+  mapfile -t TX_HASHES_AFTER < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "${CRE_OUTPUT_FILE_AFTER}" | sed 's/txHash=//' | awk '!seen[$0]++')
+  if [[ "${#TX_HASHES_AFTER[@]}" -eq 0 ]]; then
+    echo "No submission tx hashes found in post-remediation CRE output." >&2
+    exit 1
+  fi
+
+  mapfile -t TX_HASHES < <(printf '%s\n' "${TX_HASHES[@]}" "${TX_HASHES_AFTER[@]}" | awk 'NF && !seen[$0]++')
+
+  HEARTBEAT_OK_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_OK' "${CRE_OUTPUT_FILE_AFTER}" || true)"
+  HEARTBEAT_EXCEEDED_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_EXCEEDED' "${CRE_OUTPUT_FILE_AFTER}" || true)"
+  DEPRECATED_FEED_COUNT_AFTER="$(grep -c 'code=DEPRECATED_FEED' "${CRE_OUTPUT_FILE_AFTER}" || true)"
+  PHASE2_COMPLIANT_COUNT="$(extract_status_summary_value "${CRE_OUTPUT_FILE_AFTER}" compliant || true)"
+  PHASE2_NON_COMPLIANT_COUNT="$(extract_status_summary_value "${CRE_OUTPUT_FILE_AFTER}" nonCompliant || true)"
+
+  if [[ -z "${PHASE2_COMPLIANT_COUNT}" || -z "${PHASE2_NON_COMPLIANT_COUNT}" ]]; then
+    echo "Missing statusSummary metrics in post-remediation CRE output." >&2
+    exit 1
+  fi
+  if [[ "${PHASE2_NON_COMPLIANT_COUNT}" -ge "${PHASE1_NON_COMPLIANT_COUNT}" ]]; then
+    echo "Post-remediation non-compliant count did not decrease." >&2
+    exit 1
+  fi
+  if [[ "${PHASE2_COMPLIANT_COUNT}" -le "${PHASE1_COMPLIANT_COUNT}" ]]; then
+    echo "Post-remediation compliant count did not increase." >&2
+    exit 1
+  fi
+  if [[ "${HEARTBEAT_EXCEEDED_COUNT_AFTER}" -ne 0 ]]; then
+    echo "Heartbeat exceeded findings still present after remediation." >&2
+    exit 1
+  fi
+fi
+
 DASHBOARD_URL="http://${DASHBOARD_HOST}:${DASHBOARD_PORT}"
 DASHBOARD_SHARE_LINK="${DASHBOARD_URL}/?network=local&protocol=${DEMO_LENDING_PROTOCOL}"
 
@@ -386,6 +473,20 @@ echo "CHAIN_TIME_DRIFT_SECONDS=${CHAIN_TIME_DRIFT_SECONDS}"
 echo "HEARTBEAT_OK_COUNT=${HEARTBEAT_OK_COUNT}"
 echo "HEARTBEAT_EXCEEDED_COUNT=${HEARTBEAT_EXCEEDED_COUNT}"
 echo "DEPRECATED_FEED_COUNT=${DEPRECATED_FEED_COUNT}"
+echo "PHASE1_COMPLIANT_COUNT=${PHASE1_COMPLIANT_COUNT}"
+echo "PHASE1_NON_COMPLIANT_COUNT=${PHASE1_NON_COMPLIANT_COUNT}"
+if is_truthy "${DEMO_RUN_REMEDIATION_REPLAY}"; then
+  echo "REMEDIATION_REPLAY=true"
+  echo "REMEDIATION_TX_HASH=${REMEDIATION_TX_HASH}"
+  echo "PHASE2_COMPLIANT_COUNT=${PHASE2_COMPLIANT_COUNT}"
+  echo "PHASE2_NON_COMPLIANT_COUNT=${PHASE2_NON_COMPLIANT_COUNT}"
+  echo "HEARTBEAT_OK_COUNT_AFTER=${HEARTBEAT_OK_COUNT_AFTER}"
+  echo "HEARTBEAT_EXCEEDED_COUNT_AFTER=${HEARTBEAT_EXCEEDED_COUNT_AFTER}"
+  echo "DEPRECATED_FEED_COUNT_AFTER=${DEPRECATED_FEED_COUNT_AFTER}"
+  echo "REMEDIATION_STATUS_DELTA=NON_COMPLIANT:${PHASE1_NON_COMPLIANT_COUNT}->${PHASE2_NON_COMPLIANT_COUNT};COMPLIANT:${PHASE1_COMPLIANT_COUNT}->${PHASE2_COMPLIANT_COUNT}"
+else
+  echo "REMEDIATION_REPLAY=false"
+fi
 for tx_hash in "${TX_HASHES[@]}"; do
   echo "TX_HASH=${tx_hash}"
 done
