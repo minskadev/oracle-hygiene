@@ -8,6 +8,7 @@ interface RawNetworkConfig {
   rpcUrlEnv: string | undefined;
   oracleRegistryEnv: string | undefined;
   startBlockEnv?: string | undefined;
+  explorerTxBaseUrl?: string | undefined;
 }
 
 export interface NetworkConfig {
@@ -16,6 +17,7 @@ export interface NetworkConfig {
   rpcUrl: string;
   oracleRegistry: Address;
   startBlock?: bigint;
+  explorerTxBaseUrl?: string;
 }
 
 const RAW_NETWORKS: Record<NetworkKey, RawNetworkConfig> = {
@@ -25,6 +27,7 @@ const RAW_NETWORKS: Record<NetworkKey, RawNetworkConfig> = {
     rpcUrlEnv: process.env.NEXT_PUBLIC_LOCAL_RPC_URL,
     oracleRegistryEnv: process.env.NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY,
     startBlockEnv: process.env.NEXT_PUBLIC_LOCAL_START_BLOCK,
+    explorerTxBaseUrl: undefined,
   },
   sepolia: {
     key: "sepolia",
@@ -32,6 +35,7 @@ const RAW_NETWORKS: Record<NetworkKey, RawNetworkConfig> = {
     rpcUrlEnv: process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL,
     oracleRegistryEnv: process.env.NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY,
     startBlockEnv: process.env.NEXT_PUBLIC_SEPOLIA_START_BLOCK ?? "10000000",
+    explorerTxBaseUrl: "https://sepolia.etherscan.io/tx/",
   },
 };
 
@@ -123,6 +127,7 @@ export function resolveNetworkConfig(
       rpcUrl,
       oracleRegistry: getAddress(oracleRegistry),
       startBlock: parsedStartBlock,
+      explorerTxBaseUrl: raw.explorerTxBaseUrl,
     },
   };
 }

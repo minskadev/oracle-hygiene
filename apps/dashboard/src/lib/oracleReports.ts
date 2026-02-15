@@ -33,6 +33,7 @@ interface DecodedLog {
   reporter: Address;
   reason: string;
   updatedAt?: bigint;
+  txHash: Hex | null;
   blockNumber: bigint;
   logIndex: bigint;
 }
@@ -45,6 +46,7 @@ export interface OracleReportRow {
   updatedAt: bigint;
   reason: string;
   reporter: Address;
+  txHash: Hex | null;
   blockNumber: bigint;
   logIndex: bigint;
 }
@@ -103,6 +105,7 @@ function decodeOracleStatusUpdated(log: Log): DecodedLog | null {
       reporter: decoded.args.reporter,
       reason: decoded.args.reason,
       updatedAt: (decoded.args as { updatedAt?: bigint }).updatedAt,
+      txHash: log.transactionHash ?? null,
       blockNumber: toBigInt(log.blockNumber),
       logIndex: toBigInt(log.logIndex),
     };
@@ -280,6 +283,7 @@ export async function fetchLatestOracleReports(params: {
         updatedAt,
         reason: entry.reason.length > 0 ? entry.reason : "-",
         reporter: entry.reporter,
+        txHash: entry.txHash,
         blockNumber: entry.blockNumber,
         logIndex: entry.logIndex,
       };
