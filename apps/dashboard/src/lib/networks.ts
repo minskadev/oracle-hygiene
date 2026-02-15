@@ -7,6 +7,7 @@ interface RawNetworkConfig {
   label: string;
   rpcUrlEnv: string | undefined;
   oracleRegistryEnv: string | undefined;
+  startBlockEnv?: string | undefined;
 }
 
 export interface NetworkConfig {
@@ -14,6 +15,7 @@ export interface NetworkConfig {
   label: string;
   rpcUrl: string;
   oracleRegistry: Address;
+  startBlock?: bigint;
 }
 
 const RAW_NETWORKS: Record<NetworkKey, RawNetworkConfig> = {
@@ -22,18 +24,30 @@ const RAW_NETWORKS: Record<NetworkKey, RawNetworkConfig> = {
     label: "Local Anvil",
     rpcUrlEnv: process.env.NEXT_PUBLIC_LOCAL_RPC_URL,
     oracleRegistryEnv: process.env.NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY,
+    startBlockEnv: process.env.NEXT_PUBLIC_LOCAL_START_BLOCK,
   },
   sepolia: {
     key: "sepolia",
     label: "Sepolia",
     rpcUrlEnv: process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL,
     oracleRegistryEnv: process.env.NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY,
+    startBlockEnv: process.env.NEXT_PUBLIC_SEPOLIA_START_BLOCK ?? "10000000",
   },
 };
 
 function sanitize(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseStartBlock(value: string | undefined): bigint | "invalid" | undefined {
+  if (!value) {
+    return undefined;
+  }
+  if (!/^\d+$/.test(value)) {
+    return "invalid";
+  }
+  return BigInt(value);
 }
 
 export function isNetworkKey(value: string | null): value is NetworkKey {
@@ -91,6 +105,16 @@ export function resolveNetworkConfig(
     };
   }
 
+  const startBlockRaw = sanitize(raw.startBlockEnv);
+  const parsedStartBlock = parseStartBlock(startBlockRaw);
+  if (parsedStartBlock === "invalid") {
+    const envName = network === "local" ? "NEXT_PUBLIC_LOCAL_START_BLOCK" : "NEXT_PUBLIC_SEPOLIA_START_BLOCK";
+    return {
+      ok: false,
+      error: `${envName} must be a non-negative integer block number.`,
+    };
+  }
+
   return {
     ok: true,
     config: {
@@ -98,6 +122,7 @@ export function resolveNetworkConfig(
       label: raw.label,
       rpcUrl,
       oracleRegistry: getAddress(oracleRegistry),
+      startBlock: parsedStartBlock,
     },
   };
 }

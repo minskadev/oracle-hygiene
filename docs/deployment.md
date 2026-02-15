@@ -55,6 +55,41 @@ DEMO_START_DASHBOARD=false ./scripts/demo-local.sh
 
 ## Demo Day: Sepolia
 
+One-command path:
+
+```bash
+./scripts/demo-sepolia.sh
+```
+
+Fast path (recommended): run the deployment + handoff script, then sync production config.
+
+```bash
+TESTNET_RPC_URL="https://your-sepolia-rpc" \
+TESTNET_PRIVATE_KEY="0xYOUR_TESTNET_PRIVATE_KEY" \
+ORACLE_REGISTRY_OWNER_PRIVATE_KEY="0xYOUR_OWNER_KEY_IF_NEEDED" \
+./scripts/sepolia-deploy-and-handoff.sh
+
+SEPOLIA_PROTOCOL_TARGETS="0xYOUR_SEPOLIA_PROTOCOL" \
+./scripts/update-production-config-from-handoff.sh
+```
+
+If you need deterministic Sepolia demo targets (one compliant + one non-compliant), run:
+
+```bash
+./scripts/sepolia-deploy-demo-targets.sh
+```
+
+Then use the emitted `SEPOLIA_PROTOCOL_TARGETS=...` value with:
+
+```bash
+SEPOLIA_PROTOCOL_TARGETS="0xTARGET_A,0xTARGET_B" \
+./scripts/update-production-config-from-handoff.sh
+```
+
+Artifact output:
+
+- `deployments/sepolia-handoff.env` (canonical addresses + tx hashes + links)
+
 ### 1) Export required variables
 
 ```bash

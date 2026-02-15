@@ -2,182 +2,148 @@
 
 ## Overview
 
-This project implements an **oracle hygiene monitoring system** that continuously scans on-chain protocols for oracle usage, validates those feeds against known metadata (e.g. deprecated / not recommended), and emits **on-chain compliance signals** when violations are detected.
+This project implements an oracle hygiene monitoring pipeline:
 
-The architecture is intentionally lightweight, modular, and hackathon-appropriate, while remaining extensible for future oracle health checks.
+- off-chain discovery and classification in CRE
+- on-chain signaling in `OracleRegistry`
+- dashboard visibility from `OracleStatusUpdated` events
 
----
+The system is intentionally split so feed discovery/classification can evolve without frequent Solidity changes.
 
 ## Components
 
-### 1) Oracle Scanner (CRE Workflow)
+### 1) CRE Scanner Workflow (`cre/oracle-hygiene-scan`)
 
-**Role:** Off-chain detection and normalization of oracle hygiene risk.
+Role: detect and normalize oracle hygiene risk per configured target.
 
-* **Inputs**:
+Inputs:
 
-  * Protocol contract address
-  * Chain ID
-* **Responsibilities**:
+- workflow config (`config.staging.json` / `config.production.json`)
+- `targets[]` with `chainId`, `protocolAddress`, and adapter config
+- static feed status data (`cre/data/feeds/<chainId>.json`)
+- heartbeat metadata (`cre/data/feeds/heartbeats/<chainId>.json`)
 
-  * Discover which Chainlink feeds a protocol uses (via known interface patterns, ABI inspection, or configured mappings)
-  * Check each feed against a **feed status source** (recommended / deprecated / unknown)
-  * Normalize findings into a structured compliance result
-* **Outputs**:
+Pipeline:
 
-  * Compliance status (`COMPLIANT`, `NON_COMPLIANT`, `UNKNOWN`)
-  * One or more issues with explicit reasons
+1. Discover candidate feeds from each target adapter.
+2. Optionally verify candidate is a Chainlink-style aggregator (`verifyFeeds` default `true`).
+3. Resolve feed status (`COMPLIANT` / `NON_COMPLIANT` / `UNKNOWN`) with reason code.
+4. Skip `UNKNOWN`.
+5. Optionally skip duplicate onchain state (idempotency read).
+6. Submit calldata payload (`reportCompliant` / `reportNonCompliant`) through CRE report flow.
 
-Example output:
+Supported adapters:
 
-```json
-{
-  "protocol": "0xProtocol",
-  "chainId": 1,
-  "status": "NON_COMPLIANT",
-  "issues": [
-    {
-      "feed": "0xFeed",
-      "reason": "DEPRECATED_FEED"
-    }
-  ]
-}
-```
+- `static`: configured feed list
+- `abi-getter`: `priceFeed`, `oracle`, `feed`, `aggregator`, `chainlinkFeed`, `getPriceFeed`, plus optional `feedCount` + `feeds(index)`
+- `protocol` + `name: "demo"`: `getFeedCount`/`feedCount` and `getFeedAtIndex`/`feeds(index)`
 
-The scanner is implemented as a **Chainlink CRE workflow**, acting as the automation and coordination layer rather than a simple cron job.
+Status source behavior:
 
----
+- deprecated static match -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
+- heartbeat exceeded -> `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`)
+- heartbeat within threshold -> `COMPLIANT` (`HEARTBEAT_OK`)
+- recommended static match -> `COMPLIANT` (`RECOMMENDED_FEED`)
+- no match -> `UNKNOWN` (`FEED_NOT_FOUND`)
 
-### 2) Oracle Registry (Smart Contract)
+### 2) `OracleRegistry` (`src/OracleRegistry.sol`)
 
-**Role:** On-chain signaling and per-oracle report registry.
+Role: canonical on-chain state and events for latest oracle hygiene findings.
 
-* Receives reports from a trusted scanner / reporter
-* Stores the latest oracle hygiene status per `(protocol, oracleRef)`
-* Emits standardized events that are indexable and composable
-
-Example state:
+Core storage:
 
 ```solidity
-enum RiskStatus {
-  UNKNOWN,
-  COMPLIANT,
-  NON_COMPLIANT
-}
-
-struct Report {
-  RiskStatus status;
-  uint64 updatedAt;
-  address reporter;
-  string reason;
-}
-
 mapping(address => mapping(bytes32 => Report)) public reports;
 ```
 
-Example events:
+`Report` fields:
 
-```solidity
-event OracleCompliant(
-  address indexed protocol,
-  bytes32 indexed oracleRef,
-  address indexed reporter
-);
+- `status` (`UNKNOWN` / `COMPLIANT` / `NON_COMPLIANT`)
+- `updatedAt`
+- `reporter`
+- `reason`
 
-event OracleNonCompliant(
-  address indexed protocol,
-  bytes32 indexed oracleRef,
-  address indexed reporter,
-  string reason
-);
-
-event OracleStatusUpdated(
-  address indexed protocol,
-  bytes32 indexed oracleRef,
-  RiskStatus status,
-  address indexed reporter,
-  string reason
-);
-```
-
-Example write API:
+Write API:
 
 ```solidity
 function reportCompliant(address protocol, bytes32 oracleRef) external;
 function reportNonCompliant(address protocol, bytes32 oracleRef, string calldata reason) external;
-function addrToOracleRef(address feed) public pure returns (bytes32);
 ```
 
-**Design notes:**
+Access control:
 
-* Minimal logic on-chain
-* No oracle validation performed in Solidity
-* Access controlled to an allowlisted reporter set by owner
-* Input guards for `protocol != address(0)` and `oracleRef != bytes32(0)`
+- owner-managed reporter allowlist via `setReporter` / `setReporters`
+- only allowlisted reporters may submit
 
----
+Event surface:
 
-### 3) Dashboard / Reporting Layer (Optional but Demo-Friendly)
+```solidity
+OracleCompliant(protocol, oracleRef, reporter)
+OracleNonCompliant(protocol, oracleRef, reporter, reason)
+OracleStatusUpdated(protocol, oracleRef, status, reporter, reason)
+```
 
-**Role:** Human-readable visibility into oracle hygiene.
+### 3) `OracleRegistryReceiver` (`src/OracleRegistryReceiver.sol`)
 
-* Displays a protocol’s detected feeds and compliance status
-* Indexes historical alerts via on-chain events
-* Provides shareable views suitable for hackathon judges
+Role: CRE receiver boundary for report forwarding.
 
-**Data sources:**
+- accepts `onReport(metadata, report)`
+- optionally restricts caller to immutable `TRUSTED_CALLER`
+- forwards raw report calldata to immutable `REGISTRY`
 
-* Indexed on-chain events
-* (Optional) cached off-chain scan results
+### 4) `MockCREForwarder` (`src/MockCREForwarder.sol`, local demo only)
 
-The dashboard may be implemented as:
+Role: bridge CRE simulator wrapped report format to receiver calls during Anvil demos.
 
-* A lightweight React app, or
-* A static / CLI-based report for MVP
+- recognizes CRE simulator selector `0x11289565`
+- extracts payload selector and forwards to receiver
+- supports deterministic local demo path in `scripts/demo-local.sh`
 
----
+### 5) Dashboard (`apps/dashboard`)
+
+Role: human-readable latest state per oracle reference.
+
+- reads `OracleStatusUpdated` events for a protocol
+- supports both legacy and extended event signatures
+- resolves address-like `oracleRef` values back into feed addresses when possible
 
 ## Data Flow
 
+```text
+targets[] + adapters + metadata fixtures
+        |
+        v
+CRE workflow discovery (scanTargets)
+        |
+        v
+optional aggregator verification (decimals/latestRoundData)
+        |
+        v
+status classification + reason code
+        |
+        v
+(optional) idempotency read against OracleRegistry
+        |
+        v
+CRE writeReport -> OracleRegistryReceiver.onReport(...)
+        |
+        v
+OracleRegistry.reportCompliant/reportNonCompliant
+        |
+        v
+OracleStatusUpdated events
+        |
+        v
+Dashboard query + latest-row rendering
 ```
-Protocol Address + Feed Address
-      ↓
-CRE Workflow: oracle_scanner
-      ↓
-Feed status check (recommended / deprecated / unknown)
-      ↓
-Feed Address normalized to oracleRef (bytes32)
-      ↓
-OracleRegistry.reportCompliant(protocol, oracleRef)
-or
-OracleRegistry.reportNonCompliant(protocol, oracleRef, reason)
-      ↓
-On-chain event emitted (OracleCompliant / OracleNonCompliant / OracleStatusUpdated)
-      ↓
-Dashboard indexes events and displays findings
-```
 
----
+## Design Choices
 
-## Key Design Choices
-
-* **CRE-first automation**: CRE coordinates monitoring, validation, and reporting
-* **On-chain events as the primary signal** for composability and transparency
-* **Separation of concerns**: off-chain detection, on-chain signaling, off-chain visualization
-* **Start simple**:
-
-  * One chain
-  * One example protocol
-  * One deprecated feed scenario
-
----
+- off-chain risk logic, on-chain minimal state transitions
+- explicit reason strings for auditable classification
+- idempotent submit path to avoid redundant writes
+- deterministic local demo stack for reproducibility
 
 ## Extensibility
 
-The architecture is designed so new oracle checks can be added as independent modules, for example:
-
-* Feed staleness / heartbeat violations
-* Deprecated proxy usage
-* Decimal mismatches
-
-These extensions should not require changes to on-chain contracts.
+New checks can be added in the CRE layer (for example deviation thresholds, sequencer checks, source redundancy) while keeping the same on-chain interface and dashboard event contract.

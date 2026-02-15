@@ -12,9 +12,11 @@ Set:
 
 - `NEXT_PUBLIC_LOCAL_RPC_URL`
 - `NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY`
+- Optional: `NEXT_PUBLIC_LOCAL_START_BLOCK`
 - Optional Sepolia mode:
   - `NEXT_PUBLIC_SEPOLIA_RPC_URL`
   - `NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY`
+  - Recommended on public RPCs: `NEXT_PUBLIC_SEPOLIA_START_BLOCK` (set to your registry deploy block)
 
 Then run:
 
