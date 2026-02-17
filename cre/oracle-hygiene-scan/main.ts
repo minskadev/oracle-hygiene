@@ -3,6 +3,7 @@ import {
 	type CronPayload,
 	CronCapability,
 	EVMClient,
+	type EVMLog,
 	encodeCallMsg,
 	getNetwork,
 	handler,
@@ -10,6 +11,7 @@ import {
 	LATEST_BLOCK_NUMBER,
 	Runner,
 	type Runtime,
+	type Workflow,
 	TxStatus,
 } from '@chainlink/cre-sdk'
 import {
@@ -26,6 +28,11 @@ import { z } from 'zod'
 import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
 import type { DiscoveryReadClient } from './discovery/adapters/types'
 import { getFeedStatus, type FeedFreshnessObservation } from './feedStatus/source'
+import {
+	buildOracleStatusUpdatedLogTriggerConfig,
+	NotificationDedupeCache,
+	notifyNonCompliantIncident,
+} from './notifier'
 import { scanTargets } from './scan'
 import { isChainlinkAggregator, type AggregatorReadClient } from './verify/aggregator'
 
@@ -85,15 +92,49 @@ const findingSchema = z
 		}
 	})
 
+const githubIncidentSchema = z.object({
+	enabled: z.boolean().optional(),
+	repository: z.string().min(1).optional(),
+	token: z.string().min(1).optional(),
+	tokenSecretId: z.string().min(1).optional(),
+	tokenSecretNamespace: z.string().min(1).optional(),
+	labels: z.array(z.string().min(1)).optional(),
+	assignee: z.string().min(1).optional(),
+	commentOnRepeat: z.boolean().optional(),
+	issueTitlePrefix: z.string().min(1).optional(),
+	routes: z
+		.array(
+			z.object({
+				protocolAddress: addressSchema,
+				enabled: z.boolean().optional(),
+				repository: z.string().min(1).optional(),
+				token: z.string().min(1).optional(),
+				tokenSecretId: z.string().min(1).optional(),
+				tokenSecretNamespace: z.string().min(1).optional(),
+				labels: z.array(z.string().min(1)).optional(),
+				assignee: z.string().min(1).optional(),
+				commentOnRepeat: z.boolean().optional(),
+				issueTitlePrefix: z.string().min(1).optional(),
+			}),
+		)
+		.optional(),
+})
+
 const configSchema = z.object({
 	schedule: z.string(),
 	verifyFeeds: z.boolean().optional(),
 	evm: z.object({
 		chainSelectorName: z.string(),
 		isTestnet: z.boolean(),
+		registryAddress: addressSchema.optional(),
 		reportReceiverAddress: addressSchema,
 		gasLimit: z.string(),
 	}),
+	notifications: z
+		.object({
+			github: githubIncidentSchema.optional(),
+		})
+		.optional(),
 	targets: z.array(targetSchema).min(1),
 })
 
@@ -114,6 +155,10 @@ type TargetRunStats = {
 const TESTNET_EXPLORER_TX_BASE_URLS: Record<string, string> = {
 	'11155111': 'https://sepolia.etherscan.io/tx/',
 }
+
+const DEFAULT_EVENT_DEDUPE_CACHE_SIZE = 4096
+
+const eventDedupeCache = new NotificationDedupeCache(DEFAULT_EVENT_DEDUPE_CACHE_SIZE)
 
 const feedAddressToOracleRef = (feedAddress: Address): Hex => {
 	return padHex(feedAddress as Hex, { size: 32 })
@@ -183,6 +228,20 @@ const resolveExplorerTxBaseUrl = (chainId: string, isTestnet: boolean): string |
 	}
 
 	return TESTNET_EXPLORER_TX_BASE_URLS[chainId]
+}
+
+const resolveNetworkOrThrow = (config: Config) => {
+	const network = getNetwork({
+		chainFamily: 'evm',
+		chainSelectorName: config.evm.chainSelectorName,
+		isTestnet: config.evm.isTestnet,
+	})
+
+	if (!network) {
+		throw new Error(`Network not found for chain selector name: ${config.evm.chainSelectorName}`)
+	}
+
+	return network
 }
 
 const readContractViaEvmClient = (
@@ -404,22 +463,30 @@ const hasMatchingReport = (
 	}
 }
 
+const onOracleStatusUpdatedLog = (runtime: Runtime<Config>, log: EVMLog): string => {
+	const network = resolveNetworkOrThrow(runtime.config)
+	const result = notifyNonCompliantIncident(runtime, {
+		log,
+		chainId: network.chainId,
+		chainSelectorName: runtime.config.evm.chainSelectorName,
+		isTestnet: runtime.config.evm.isTestnet,
+		dedupeCache: eventDedupeCache,
+		githubConfig: runtime.config.notifications?.github,
+	})
+
+	runtime.log(
+		`nonCompliantIncident result notified=${result.notified} reason=${result.reason || '-'} errorMessage=${result.errorMessage || '-'} action=${result.action || '-'} incidentKey=${result.incidentKey || '-'} issueUrl=${result.issueUrl || '-'} eventDedupeKey=${result.eventDedupeKey || '-'}`,
+	)
+
+	return JSON.stringify(result)
+}
+
 const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Promise<string> => {
 	if (!payload.scheduledExecutionTime) {
 		throw new Error('Scheduled execution time is required')
 	}
 
-	const network = getNetwork({
-		chainFamily: 'evm',
-		chainSelectorName: runtime.config.evm.chainSelectorName,
-		isTestnet: runtime.config.evm.isTestnet,
-	})
-
-	if (!network) {
-		throw new Error(
-			`Network not found for chain selector name: ${runtime.config.evm.chainSelectorName}`,
-		)
-	}
+	const network = resolveNetworkOrThrow(runtime.config)
 
 	const evmClient = new EVMClient(network.chainSelector.selector)
 	const explorerTxBaseUrl = resolveExplorerTxBaseUrl(network.chainId, runtime.config.evm.isTestnet)
@@ -570,17 +637,30 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 	})
 }
 
-const initWorkflow = (config: Config) => {
+const initWorkflow = (config: Config): Workflow<Config> => {
 	const cronTrigger = new CronCapability()
+	const cronHandler = handler(
+		cronTrigger.trigger({
+			schedule: config.schedule,
+		}),
+		onCronTrigger,
+	)
 
-	return [
-		handler(
-			cronTrigger.trigger({
-				schedule: config.schedule,
-			}),
-			onCronTrigger,
-		),
-	]
+	if (config.evm.registryAddress) {
+		const network = resolveNetworkOrThrow(config)
+		const evmClient = new EVMClient(network.chainSelector.selector)
+		return [
+			cronHandler,
+			handler(
+				evmClient.logTrigger(
+					buildOracleStatusUpdatedLogTriggerConfig(config.evm.registryAddress as Address),
+				),
+				onOracleStatusUpdatedLog,
+			),
+		]
+	}
+
+	return [cronHandler]
 }
 
 export async function main() {

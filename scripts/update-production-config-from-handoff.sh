@@ -26,14 +26,18 @@ if [[ -z "$SEPOLIA_PROTOCOL_TARGETS" ]]; then
   exit 1
 fi
 
-node - "$CONFIG_FILE" "$ORACLE_REGISTRY_RECEIVER" "$SEPOLIA_PROTOCOL_TARGETS" "$SEPOLIA_ADAPTER_TYPE" <<'NODE'
+node - "$CONFIG_FILE" "$ORACLE_REGISTRY_RECEIVER" "${ORACLE_REGISTRY_ADDRESS:-}" "$SEPOLIA_PROTOCOL_TARGETS" "$SEPOLIA_ADAPTER_TYPE" <<'NODE'
 const fs = require('fs')
-const [configPath, receiver, targetsCsv, adapterType] = process.argv.slice(2)
+const [configPath, receiver, registry, targetsCsv, adapterType] = process.argv.slice(2)
 
 const isAddress = (value) => /^0x[a-fA-F0-9]{40}$/.test(value)
 
 if (!isAddress(receiver)) {
   throw new Error(`Invalid ORACLE_REGISTRY_RECEIVER: ${receiver}`)
+}
+
+if (registry && !isAddress(registry)) {
+  throw new Error(`Invalid ORACLE_REGISTRY_ADDRESS: ${registry}`)
 }
 
 const rawTargets = targetsCsv
@@ -63,6 +67,7 @@ config.evm = {
   ...(config.evm || {}),
   chainSelectorName: 'ethereum-testnet-sepolia',
   isTestnet: true,
+  registryAddress: registry || config?.evm?.registryAddress,
   reportReceiverAddress: receiver,
   gasLimit: String(config?.evm?.gasLimit || '800000'),
 }

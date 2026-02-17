@@ -149,6 +149,7 @@ cast send "$ORACLE_REGISTRY_ADDRESS" "setReporter(address,bool)" "$ORACLE_REGIST
 
 Update `cre/oracle-hygiene-scan/config.production.json`:
 
+- set `evm.registryAddress` to `$ORACLE_REGISTRY_ADDRESS`
 - set `evm.reportReceiverAddress` to `$ORACLE_REGISTRY_RECEIVER`
 - set `targets` to real Sepolia protocol address(es) for the demo
 - keep `chainId` as `11155111`
@@ -165,6 +166,38 @@ Example target shape:
   }
 }
 ```
+
+### 5.1) Optional: enable GitHub incident issues for NON_COMPLIANT events
+
+Provide either env vars or CRE secrets before running the workflow:
+
+```bash
+export ORACLE_HYGIENE_GITHUB_ENABLED=true
+export ORACLE_HYGIENE_GITHUB_REPO="owner/repo"
+export ORACLE_HYGIENE_GITHUB_TOKEN="ghp_xxx"
+export ORACLE_HYGIENE_GITHUB_LABELS="incident,oracle-hygiene"
+export ORACLE_HYGIENE_GITHUB_ASSIGNEE="github-login"
+```
+
+Secret-based token (recommended for hosted runs):
+
+```yaml
+secretsNames:
+  ORACLE_HYGIENE_GITHUB_TOKEN:
+    - ghp_xxx
+```
+
+With secret token:
+
+```bash
+export ORACLE_HYGIENE_GITHUB_ENABLED=true
+export ORACLE_HYGIENE_GITHUB_REPO="owner/repo"
+export ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID="ORACLE_HYGIENE_GITHUB_TOKEN"
+export ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE="secretsNames"
+```
+
+For protocol-specific repositories, configure `notifications.github.routes[]` in
+`cre/oracle-hygiene-scan/config.production.json` with per-`protocolAddress` overrides.
 
 ### 6) Run CRE once and capture tx hashes
 

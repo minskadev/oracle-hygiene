@@ -1,6 +1,7 @@
 # Oracle Hygiene Scan (CRE Workflow)
 
 This workflow runs discovery, feed verification, status classification, and onchain report submission on each cron tick.
+It can also auto-create or update GitHub incident issues when `OracleStatusUpdated` emits `NON_COMPLIANT`.
 
 Flow:
 
@@ -10,6 +11,7 @@ Flow:
 4. Skip `UNKNOWN` findings.
 5. Optionally skip unchanged onchain state (idempotency read).
 6. Submit `reportCompliant` / `reportNonCompliant` calldata via CRE report flow.
+7. Optionally watch `OracleStatusUpdated` logs and create/update GitHub issues for `NON_COMPLIANT`.
 
 ## Config shape
 
@@ -22,8 +24,34 @@ Flow:
   "evm": {
     "chainSelectorName": "ethereum-testnet-sepolia",
     "isTestnet": true,
+    "registryAddress": "0x...",
     "reportReceiverAddress": "0x...",
     "gasLimit": "800000"
+  },
+  "notifications": {
+    "github": {
+      "enabled": true,
+      "repository": "owner/repo",
+      "tokenSecretId": "ORACLE_HYGIENE_GITHUB_TOKEN",
+      "tokenSecretNamespace": "secretsNames",
+      "labels": ["incident", "oracle-hygiene"],
+      "assignee": "github-login",
+      "commentOnRepeat": true,
+      "issueTitlePrefix": "[Oracle Hygiene]",
+      "routes": [
+        {
+          "protocolAddress": "0x1111111111111111111111111111111111111111",
+          "repository": "team-a/oracle-incidents",
+          "labels": ["incident", "protocol-a"],
+          "assignee": "oncall-a"
+        },
+        {
+          "protocolAddress": "0x2222222222222222222222222222222222222222",
+          "repository": "team-b/oracle-incidents",
+          "commentOnRepeat": false
+        }
+      ]
+    }
   },
   "targets": [
     {
@@ -54,6 +82,8 @@ Flow:
 }
 ```
 
+`evm.registryAddress` enables the event-trigger path for incident automation. Without it, the cron scanner still runs but no event-driven GitHub issue handling is attached.
+
 ## Adapter behavior
 
 - `static`: emits configured `feeds` directly.
@@ -82,3 +112,15 @@ Flow:
 - Heartbeat metadata path: `cre/data/feeds/heartbeats/<chainId>.json`.
 - Idempotency skip: submit is skipped when existing onchain report already matches status/reason.
 - `cre/project.yaml` `staging-settings.experimental-chains[].forwarder` must point to a deployed forwarder (use `MockCREForwarder` for local Anvil runs).
+- GitHub notifier dedupe key is based on `chainId + protocol + oracleRef + reasonCode`.
+- Repeated events for an open incident key do not create a new issue; the workflow comments on the existing issue when `commentOnRepeat` is enabled (default `true`).
+- Protocol-specific repo routing is supported via `notifications.github.routes[]`; route values override default GitHub settings for matching `protocolAddress`.
+- If notifier config is omitted, environment variables are supported:
+  - `ORACLE_HYGIENE_GITHUB_ENABLED`
+  - `ORACLE_HYGIENE_GITHUB_REPO`
+  - `ORACLE_HYGIENE_GITHUB_TOKEN` or `GITHUB_TOKEN`
+  - `ORACLE_HYGIENE_GITHUB_LABELS` (comma-separated)
+  - `ORACLE_HYGIENE_GITHUB_ASSIGNEE`
+  - `ORACLE_HYGIENE_GITHUB_COMMENT_ON_REPEAT`
+  - `ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID`
+  - `ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE`
