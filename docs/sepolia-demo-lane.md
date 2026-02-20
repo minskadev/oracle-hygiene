@@ -15,7 +15,14 @@ This performs:
 - Sepolia infra deploy + handoff artifact (`deployments/sepolia-handoff.env`)
 - deterministic demo target deploy (`deployments/sepolia-demo-targets.env`)
 - production config sync (`cre/oracle-hygiene-scan/config.production.json`)
+- verification-first defaults (no target is set to `verifyFeeds=false` unless explicitly overridden)
 - one CRE broadcast run and smoke tx capture
+
+Emergency-only fallback to disable feed verification for target #2:
+
+```bash
+DEMO_SET_TARGET2_VERIFY_FALSE=true ./scripts/demo-sepolia.sh
+```
 
 Equivalent manual path:
 
