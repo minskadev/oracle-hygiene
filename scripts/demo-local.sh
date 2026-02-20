@@ -17,6 +17,7 @@ DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
 DEMO_RUN_REMEDIATION_REPLAY="${DEMO_RUN_REMEDIATION_REPLAY:-true}"
 DEMO_RUN_INCIDENT_TRIGGER="${DEMO_RUN_INCIDENT_TRIGGER:-true}"
+DEMO_DEPRECATION_OVERRIDES_ENABLED="${DEMO_DEPRECATION_OVERRIDES_ENABLED:-true}"
 
 ORACLE_STATUS_UPDATED_TOPIC0="0x701dc46bd5b2c585b3fc6007e2d6d90d11df820d156491dd6f480c96440233cc"
 
@@ -122,6 +123,12 @@ const parseCsv = (value) => {
   return items.length > 0 ? items : undefined
 }
 
+const stripTokenField = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const { token: _token, ...rest } = value
+  return rest
+}
+
 const parseDotEnv = (filePath) => {
   const values = {}
   if (!filePath || !fs.existsSync(filePath)) return values
@@ -149,7 +156,6 @@ const readVar = (key) => process.env[key] ?? envFromFile[key]
 const repo = readVar('ORACLE_HYGIENE_GITHUB_REPO')
 const enabled = toBool(readVar('ORACLE_HYGIENE_GITHUB_ENABLED'))
 const routesRaw = readVar('ORACLE_HYGIENE_GITHUB_ROUTES_JSON')
-const token = readVar('ORACLE_HYGIENE_GITHUB_TOKEN') || readVar('GITHUB_TOKEN')
 const tokenSecretId = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID')
 const tokenSecretNamespace = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE')
 
@@ -158,10 +164,15 @@ if (!repo && !routesRaw && enabled !== true) {
 }
 
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
-const existingGitHub =
+const existingGitHubRaw =
   config.notifications && typeof config.notifications === 'object' ? config.notifications.github || {} : {}
+const existingGitHub = stripTokenField(existingGitHubRaw)
+const existingRoutes = Array.isArray(existingGitHubRaw.routes)
+  ? existingGitHubRaw.routes.map(stripTokenField)
+  : undefined
 const github = {
   ...existingGitHub,
+  ...(existingRoutes ? { routes: existingRoutes } : {}),
   ...(enabled !== undefined ? { enabled } : {}),
   ...(repo ? { repository: repo } : {}),
   ...(parseCsv(readVar('ORACLE_HYGIENE_GITHUB_LABELS'))
@@ -176,7 +187,6 @@ const github = {
   ...(readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX')
     ? { issueTitlePrefix: readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX') }
     : {}),
-  ...(token ? { token } : {}),
   ...(tokenSecretId ? { tokenSecretId } : {}),
   ...(tokenSecretNamespace ? { tokenSecretNamespace } : {}),
 }
@@ -185,7 +195,7 @@ if (routesRaw) {
   try {
     const parsed = JSON.parse(routesRaw)
     if (Array.isArray(parsed)) {
-      github.routes = parsed
+      github.routes = parsed.map(stripTokenField)
     }
   } catch {
     // ignore invalid route JSON
@@ -282,11 +292,136 @@ extract_status_summary_value() {
   echo "${summary_line}" | sed -nE "s/.*${key}=([0-9]+).*/\1/p"
 }
 
+apply_feed_status_config() {
+  local config_file="$1"
+  local deprecation_overrides_enabled="$2"
+
+  node - "$config_file" "$deprecation_overrides_enabled" <<'NODE'
+const fs = require('fs')
+const [configPath, rawEnabled] = process.argv.slice(2)
+
+const normalized = String(rawEnabled || '').trim().toLowerCase()
+const enabled = ['1', 'true', 'yes', 'on'].includes(normalized)
+
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+if (!config.feedStatus || typeof config.feedStatus !== 'object') {
+  config.feedStatus = {}
+}
+config.feedStatus.demoDeprecationOverridesEnabled = enabled
+
+fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
+NODE
+}
+
 extract_non_compliant_tx_hash() {
   local file="$1"
-  grep 'Submitted finding .*status=NON_COMPLIANT' "${file}" \
-    | sed -nE 's/.*txHash=(0x[0-9a-fA-F]{64}).*/\1/p' \
-    | tail -n 1
+  local hash
+  hash="$(
+    grep 'Submitted finding .*status=NON_COMPLIANT' "${file}" \
+      | sed -nE 's/.*txHash=(0x[0-9a-fA-F]{64}).*/\1/p' \
+      | tail -n 1 || true
+  )"
+  if [[ -n "${hash}" ]]; then
+    echo "${hash}"
+    return 0
+  fi
+
+  # Fallback parser: extract tx hash from structured workflow result payloads.
+  node - "${file}" <<'NODE'
+const fs = require('fs')
+
+const filePath = process.argv[2]
+const text = fs.readFileSync(filePath, 'utf8')
+const lines = text.split(/\r?\n/)
+
+const tryParseJsonObject = (raw) => {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) {
+    return null
+  }
+
+  const attempts = [trimmed]
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    attempts.push(trimmed.slice(1, -1))
+  }
+
+  for (const attempt of attempts) {
+    try {
+      let parsed = JSON.parse(attempt)
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed)
+      }
+      if (parsed && typeof parsed === 'object') {
+        return parsed
+      }
+    } catch {
+      // best effort across line formats
+    }
+  }
+
+  return null
+}
+
+const candidates = []
+for (let i = 0; i < lines.length; i += 1) {
+  const line = lines[i]
+  if (!line.includes('Workflow Simulation Result')) {
+    continue
+  }
+
+  const split = line.split('Workflow Simulation Result:')
+  if (split.length > 1 && split[1].trim().length > 0) {
+    candidates.push(split[1])
+  }
+
+  for (let j = i + 1; j < Math.min(lines.length, i + 8); j += 1) {
+    if (lines[j].trim().length > 0) {
+      candidates.push(lines[j])
+    }
+  }
+}
+
+for (const candidate of candidates) {
+  const parsed = tryParseJsonObject(candidate)
+  if (!parsed || !Array.isArray(parsed.targetStats)) {
+    continue
+  }
+
+  const hashes = []
+  for (const stats of parsed.targetStats) {
+    const nonCompliantFeeds = Number(stats?.nonCompliantFeeds || 0)
+    const submittedTxHashes = Array.isArray(stats?.submittedTxHashes) ? stats.submittedTxHashes : []
+    if (nonCompliantFeeds > 0) {
+      for (const txHash of submittedTxHashes) {
+        if (typeof txHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+          hashes.push(txHash)
+        }
+      }
+    }
+  }
+
+  if (hashes.length > 0) {
+    process.stdout.write(hashes[hashes.length - 1])
+    process.exit(0)
+  }
+}
+
+process.exit(1)
+NODE
+}
+
+has_non_compliant_finding() {
+  local file="$1"
+  if grep -q 'feedClassification .*status=NON_COMPLIANT' "${file}"; then
+    return 0
+  fi
+  if grep -q 'statusSummary .*nonCompliant=[1-9][0-9]*' "${file}"; then
+    return 0
+  fi
+  return 1
 }
 
 extract_oracle_status_updated_event_index() {
@@ -500,6 +635,7 @@ else
   : > "${CRE_ENV_FILE}"
 fi
 upsert_env_var "${CRE_ENV_FILE}" "CRE_ETH_PRIVATE_KEY" "${CRE_PRIVATE_KEY_HEX}"
+upsert_env_var "${CRE_ENV_FILE}" "ORACLE_HYGIENE_CHAINLINK_DEMO_DEPRECATION_OVERRIDES_ENABLED" "${DEMO_DEPRECATION_OVERRIDES_ENABLED}"
 append_env_var_if_set "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_ENABLED"
 append_env_var_if_set "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_REPO"
 append_env_var_if_set "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_TOKEN"
@@ -602,6 +738,7 @@ cat > "${WORKFLOW_CONFIG}" <<EOF
 }
 EOF
 apply_github_notifications_config "${WORKFLOW_CONFIG}" "${CRE_ENV_FILE}"
+apply_feed_status_config "${WORKFLOW_CONFIG}" "${DEMO_DEPRECATION_OVERRIDES_ENABLED}"
 
 cat > "${HEARTBEAT_FIXTURE}" <<EOF
 {
@@ -707,30 +844,35 @@ INCIDENT_TRIGGER_RESULT=""
 if is_truthy "${DEMO_RUN_INCIDENT_TRIGGER}"; then
   INCIDENT_TRIGGER_TX_HASH="$(extract_non_compliant_tx_hash "${CRE_OUTPUT_FILE}" || true)"
   if [[ -z "${INCIDENT_TRIGGER_TX_HASH}" ]]; then
-    echo "Failed to locate NON_COMPLIANT submission tx hash for incident trigger replay." >&2
-    exit 1
+    if ! has_non_compliant_finding "${CRE_OUTPUT_FILE}"; then
+      log "No NON_COMPLIANT findings were produced in phase-1; skipping incident trigger replay."
+      INCIDENT_TRIGGER_RESULT="skipped:no_non_compliant_findings"
+    else
+      echo "Failed to locate NON_COMPLIANT submission tx hash for incident trigger replay." >&2
+      exit 1
+    fi
+  else
+    INCIDENT_TRIGGER_EVENT_INDEX="$(
+      extract_oracle_status_updated_event_index \
+        "${INCIDENT_TRIGGER_TX_HASH}" \
+        "${LOCAL_RPC_URL}" \
+        "${ORACLE_STATUS_UPDATED_TOPIC0}" || true
+    )"
+    if [[ -z "${INCIDENT_TRIGGER_EVENT_INDEX}" ]]; then
+      echo "Failed to locate OracleStatusUpdated event index in tx ${INCIDENT_TRIGGER_TX_HASH}." >&2
+      exit 1
+    fi
+
+    log "Running CRE workflow incident trigger for tx=${INCIDENT_TRIGGER_TX_HASH} eventIndex=${INCIDENT_TRIGGER_EVENT_INDEX}."
+    cre -R "${ROOT_DIR}/cre" -e "${CRE_ENV_FILE}" -T staging-settings workflow simulate "${ROOT_DIR}/cre/oracle-hygiene-scan" \
+      --non-interactive \
+      --trigger-index 1 \
+      --evm-tx-hash "${INCIDENT_TRIGGER_TX_HASH}" \
+      --evm-event-index "${INCIDENT_TRIGGER_EVENT_INDEX}" | tee "${INCIDENT_TRIGGER_LOG_FILE}"
+
+    INCIDENT_TRIGGER_EXECUTED="true"
+    INCIDENT_TRIGGER_RESULT="$(grep 'nonCompliantIncident result' "${INCIDENT_TRIGGER_LOG_FILE}" | tail -n 1 || true)"
   fi
-
-  INCIDENT_TRIGGER_EVENT_INDEX="$(
-    extract_oracle_status_updated_event_index \
-      "${INCIDENT_TRIGGER_TX_HASH}" \
-      "${LOCAL_RPC_URL}" \
-      "${ORACLE_STATUS_UPDATED_TOPIC0}" || true
-  )"
-  if [[ -z "${INCIDENT_TRIGGER_EVENT_INDEX}" ]]; then
-    echo "Failed to locate OracleStatusUpdated event index in tx ${INCIDENT_TRIGGER_TX_HASH}." >&2
-    exit 1
-  fi
-
-  log "Running CRE workflow incident trigger for tx=${INCIDENT_TRIGGER_TX_HASH} eventIndex=${INCIDENT_TRIGGER_EVENT_INDEX}."
-  cre -R "${ROOT_DIR}/cre" -e "${CRE_ENV_FILE}" -T staging-settings workflow simulate "${ROOT_DIR}/cre/oracle-hygiene-scan" \
-    --non-interactive \
-    --trigger-index 1 \
-    --evm-tx-hash "${INCIDENT_TRIGGER_TX_HASH}" \
-    --evm-event-index "${INCIDENT_TRIGGER_EVENT_INDEX}" | tee "${INCIDENT_TRIGGER_LOG_FILE}"
-
-  INCIDENT_TRIGGER_EXECUTED="true"
-  INCIDENT_TRIGGER_RESULT="$(grep 'nonCompliantIncident result' "${INCIDENT_TRIGGER_LOG_FILE}" | tail -n 1 || true)"
 fi
 
 if is_truthy "${DEMO_RUN_REMEDIATION_REPLAY}"; then

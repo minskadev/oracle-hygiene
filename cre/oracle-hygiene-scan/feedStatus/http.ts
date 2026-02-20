@@ -143,6 +143,17 @@ const liveLookupEnabled = (): boolean =>
 const demoOverridesEnabled = (): boolean =>
 	parseBoolean(readEnv('ORACLE_HYGIENE_CHAINLINK_DEMO_DEPRECATION_OVERRIDES_ENABLED')) ?? true
 
+type HttpFeedStatusOptions = {
+	demoDeprecationOverridesEnabled?: boolean
+}
+
+const resolveDemoOverridesEnabled = (options: HttpFeedStatusOptions): boolean => {
+	if (typeof options.demoDeprecationOverridesEnabled === 'boolean') {
+		return options.demoDeprecationOverridesEnabled
+	}
+	return demoOverridesEnabled()
+}
+
 const normalizeChainReference = (chainReference: ChainReference): string =>
 	String(chainReference).trim()
 
@@ -336,6 +347,7 @@ export const resetDeprecationHttpCacheForTests = (): void => {
 export const getFeedStatusFromHttp = async (
 	chainReference: ChainReference,
 	feedAddress: string,
+	options: HttpFeedStatusOptions = {},
 ): Promise<FeedStatusResult | null> => {
 	if (!isAddress(feedAddress, { strict: false })) {
 		return null
@@ -352,7 +364,7 @@ export const getFeedStatusFromHttp = async (
 		return toFeedStatusResult(liveMatch)
 	}
 
-	if (!demoOverridesEnabled()) {
+	if (!resolveDemoOverridesEnabled(options)) {
 		return null
 	}
 
