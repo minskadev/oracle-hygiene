@@ -16,10 +16,7 @@ contract DeploySepoliaDemoTargets is Script {
     error UnsupportedChain(uint256 chainId);
     error ZeroAddress();
 
-    function run()
-        external
-        returns (DemoLendingProtocol compliantProtocol, DemoLendingProtocol nonCompliantProtocol)
-    {
+    function run() external returns (DemoLendingProtocol compliantProtocol, DemoLendingProtocol nonCompliantProtocol) {
         if (block.chainid != SEPOLIA_CHAIN_ID) revert UnsupportedChain(block.chainid);
 
         uint256 deployerPrivateKey = vm.envUint("TESTNET_PRIVATE_KEY");
