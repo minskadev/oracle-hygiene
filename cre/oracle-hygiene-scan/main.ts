@@ -124,6 +124,11 @@ const githubIncidentSchema = z.object({
 const configSchema = z.object({
 	schedule: z.string(),
 	verifyFeeds: z.boolean().optional(),
+	feedStatus: z
+		.object({
+			demoDeprecationOverridesEnabled: z.boolean().optional(),
+		})
+		.optional(),
 	evm: z.object({
 		chainSelectorName: z.string(),
 		isTestnet: z.boolean(),
@@ -563,10 +568,14 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			stats.verifiedFeeds += 1
 		}
 
-		const httpStatusResult = await getFeedStatusFromHttp(
-			discoveredFeed.chainId,
-			discoveredFeed.feedAddress,
-		)
+			const httpStatusResult = await getFeedStatusFromHttp(
+				discoveredFeed.chainId,
+				discoveredFeed.feedAddress,
+				{
+					demoDeprecationOverridesEnabled:
+						runtime.config.feedStatus?.demoDeprecationOverridesEnabled,
+				},
+			)
 		const statusResult =
 			httpStatusResult ||
 			getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {

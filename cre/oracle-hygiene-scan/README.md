@@ -110,6 +110,9 @@ Flow:
 ## Notes
 
 - `verifyFeeds` defaults to `true`; set `false` only for deterministic demo targets that intentionally include non-contract or fake feed addresses.
+- Demo deprecation overrides default to disabled. Enable with
+  `ORACLE_HYGIENE_CHAINLINK_DEMO_DEPRECATION_OVERRIDES_ENABLED=true`
+  for deterministic demo runs (the demo scripts set this automatically).
 - Optional per-target override: `targets[].verifyFeeds` (boolean) overrides top-level `verifyFeeds`.
 - Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
 - Heartbeat metadata path: `cre/data/feeds/heartbeats/<chainId>.json`.
