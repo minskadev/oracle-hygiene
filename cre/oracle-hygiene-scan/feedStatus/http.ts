@@ -1,8 +1,7 @@
 import { isAddress } from 'viem'
 import { z } from 'zod'
 import demoDeprecationOverrides from '../../data/feeds/demoDeprecationOverrides.json'
-import type { ChainReference } from './staticList'
-import type { FeedStatusResult } from './source'
+import type { ChainReference, FeedStatusResult } from './source'
 
 type DeprecationDataSource = 'live' | 'demo_override'
 

@@ -1,6 +1,7 @@
 import { isAddress } from 'viem'
-import { resolveStaticFeedStatus, type ChainReference } from './staticList'
 import { resolveFeedHeartbeat } from './heartbeatList'
+
+export type ChainReference = number | string
 
 export type FeedStatus = 'UNKNOWN' | 'COMPLIANT' | 'NON_COMPLIANT'
 
@@ -10,7 +11,6 @@ export type FeedStatusCode =
 	| 'INVALID_FEED_ADDRESS'
 	| 'FEED_NOT_FOUND'
 	| 'DEPRECATED_FEED'
-	| 'RECOMMENDED_FEED'
 	| 'HEARTBEAT_OK'
 	| 'HEARTBEAT_EXCEEDED'
 
@@ -21,7 +21,6 @@ export type FeedFreshnessObservation = {
 
 type FeedStatusOptions = {
 	freshnessObservation?: FeedFreshnessObservation
-	includeDeprecatedStatic?: boolean
 }
 
 export type FeedStatusResult = {
@@ -59,22 +58,6 @@ export const getFeedStatus = (
 	}
 
 	const normalizedFeedAddress = feedAddress.toLowerCase()
-	const includeDeprecatedStatic = options.includeDeprecatedStatic ?? true
-	const resolvedStatus = resolveStaticFeedStatus(chainReference, normalizedFeedAddress, {
-		includeDeprecated: includeDeprecatedStatic,
-		includeRecommended: true,
-	})
-
-	// Deprecated feed status remains highest-precedence to preserve existing behavior.
-	if (resolvedStatus?.status === 'NON_COMPLIANT') {
-		return {
-			status: 'NON_COMPLIANT',
-			code: 'DEPRECATED_FEED',
-			reason: formatReason('DEPRECATED_FEED', resolvedStatus.reason),
-			source: 'static',
-		}
-	}
-
 	const heartbeat = resolveFeedHeartbeat(chainReference, normalizedFeedAddress)
 	const freshnessObservation = options.freshnessObservation
 	if (heartbeat && freshnessObservation) {
@@ -101,18 +84,6 @@ export const getFeedStatus = (
 				`ageSeconds=${ageSeconds} heartbeatSeconds=${heartbeat.heartbeatSeconds}`,
 			),
 			source: 'heartbeat',
-		}
-	}
-
-	if (resolvedStatus) {
-		return {
-			status: 'COMPLIANT',
-			code: 'RECOMMENDED_FEED',
-			reason: formatReason(
-				'RECOMMENDED_FEED',
-				resolvedStatus.reason || 'Feed is in recommended list',
-			),
-			source: 'static',
 		}
 	}
 
