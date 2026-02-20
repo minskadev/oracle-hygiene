@@ -1,9 +1,5 @@
 # Feed Status Data
 
-Feed status files are chain-specific JSON files at:
-
-`data/feeds/<chainId>.json`
-
 Feed heartbeat metadata is chain-specific at:
 
 `data/feeds/heartbeats/<chainId>.json`
@@ -12,20 +8,27 @@ Demo deprecation overrides are chain-specific in:
 
 `data/feeds/demoDeprecationOverrides.json`
 
-Schema:
+Heartbeat schema:
 
 ```json
 {
-  "deprecated": [
+  "heartbeats": [
     {
       "address": "0x...",
-      "reason": "Human-readable deprecation reason"
+      "heartbeatSeconds": 3600
     }
-  ],
-  "recommended": [
+  ]
+}
+```
+
+Demo deprecation override schema:
+
+```json
+{
+  "11155111": [
     {
       "address": "0x...",
-      "reason": "Optional recommendation note"
+      "reason": "Demo override (simulated): deterministic NON_COMPLIANT fixture"
     }
   ]
 }
@@ -34,9 +37,6 @@ Schema:
 Notes:
 
 * Address matching is case-insensitive.
-* `deprecated` entries resolve to `NON_COMPLIANT`.
-* `recommended` entries resolve to `COMPLIANT`.
-* Missing matches resolve to `UNKNOWN`.
 * Heartbeat metadata is used by the scan workflow to emit `HEARTBEAT_OK` /
   `HEARTBEAT_EXCEEDED` reason codes from onchain `latestRoundData().updatedAt`.
 * Runtime deprecation precedence is: Chainlink live deprecations (HTTP) first,

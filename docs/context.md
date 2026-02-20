@@ -103,31 +103,22 @@ Primary workflow entrypoint: `cre/oracle-hygiene-scan/main.ts`
 
 Per target, workflow executes:
 
-1. Feed discovery (`scanTargets`) using one adapter:
-- `static`: explicit feed list
-- `abi-getter`: probes zero-arg getters (`priceFeed`, `oracle`, `feed`, `aggregator`, `chainlinkFeed`, `getPriceFeed`) and optional list pattern (`feedCount` + `feeds(index)`)
-- `protocol` with `name: "demo"`: probes `getFeedCount`/`feedCount` + `getFeedAtIndex`/`feeds(index)`
-2. Optional feed verification (`verifyFeeds`, default `true`) with aggregator checks:
-- `decimals()` in sane range
-- `latestRoundData()` shape + `updatedAt > 0` + `answeredInRound >= roundId`
-3. Status resolution (`getFeedStatus`) using static + heartbeat metadata.
+1. Feed discovery (`scanTargets`) using one adapter: `static`, `abi-getter`, or `protocol` (`name: "demo"`).
+2. Optional feed verification (`verifyFeeds`, default `true`) with aggregator checks (`decimals()` and `latestRoundData()` sanity checks).
+3. Status resolution using `getFeedStatusFromHttp` for deprecated feed matches (live Chainlink + optional demo override), and `getFeedStatus` for heartbeat freshness checks.
 4. Submit matching calldata via CRE report -> `OracleRegistryReceiver`.
 
 `UNKNOWN` classifications are logged and skipped on submit.
 
 ### Status resolution precedence
 
-Implemented precedence in `cre/oracle-hygiene-scan/feedStatus/source.ts`:
+Implemented precedence:
 
 1. Invalid address -> `UNKNOWN` (`INVALID_FEED_ADDRESS`)
-2. Static deprecated match -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
-3. Heartbeat metadata + freshness observation ->
-- `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`) when age > heartbeat
-- `COMPLIANT` (`HEARTBEAT_OK`) when age <= heartbeat
-4. Static recommended match -> `COMPLIANT` (`RECOMMENDED_FEED`)
+2. Chainlink deprecating-feeds match -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
+3. Demo deprecation override match (when enabled) -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
+4. Heartbeat metadata + freshness observation -> `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`) when age > heartbeat, otherwise `COMPLIANT` (`HEARTBEAT_OK`)
 5. Otherwise -> `UNKNOWN` (`FEED_NOT_FOUND`)
-
-Deprecated static matches intentionally take precedence over heartbeat results.
 
 ### Idempotency behavior
 

@@ -8,8 +8,8 @@ contract DeploySepoliaDemoTargets is Script {
     uint256 internal constant SEPOLIA_CHAIN_ID = 11155111;
 
     // Must match fixtures in:
-    // - cre/data/feeds/11155111.json
     // - cre/data/feeds/heartbeats/11155111.json
+    // - cre/data/feeds/demoDeprecationOverrides.json
     address internal constant DEFAULT_COMPLIANT_FEED = 0x694AA1769357215DE4FAC081bf1f309aDC325306;
     address internal constant DEFAULT_NON_COMPLIANT_FEED = 0x1b44F3514812d835EB1BDB0acB33d3fA3351Ee43;
 

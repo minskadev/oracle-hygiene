@@ -3,7 +3,7 @@ import { z } from 'zod'
 import heartbeatList11155111 from '../../data/feeds/heartbeats/11155111.json'
 import heartbeatList31337 from '../../data/feeds/heartbeats/31337.json'
 import heartbeatList7759470850252068959 from '../../data/feeds/heartbeats/7759470850252068959.json'
-import type { ChainReference } from './staticList'
+import type { ChainReference } from './source'
 
 const addressSchema = z.string().refine((value) => isAddress(value, { strict: false }), {
 	message: 'Invalid address',

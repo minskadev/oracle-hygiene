@@ -7,7 +7,9 @@ Flow:
 
 1. Discover protocol/feed pairs from configured `targets` (`scanTargets`).
 2. Optionally verify discovered feeds with `isChainlinkAggregator(...)` (`verifyFeeds`, default `true`).
-3. Resolve feed status with `getFeedStatus(chainId, feedAddress, { freshnessObservation })`.
+3. Resolve feed status:
+   - deprecated detection via `getFeedStatusFromHttp(chainId, feedAddress)` (live Chainlink + optional demo override)
+   - heartbeat freshness via `getFeedStatus(chainId, feedAddress, { freshnessObservation })`
 4. Skip `UNKNOWN` findings.
 5. Optionally skip unchanged onchain state (idempotency read).
 6. Submit `reportCompliant` / `reportNonCompliant` calldata via CRE report flow.
@@ -101,7 +103,6 @@ Flow:
 - Heartbeat check with freshness observation ->
   - `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`) when stale
   - `COMPLIANT` (`HEARTBEAT_OK`) when fresh
-- Recommended static list match -> `COMPLIANT` (`RECOMMENDED_FEED`)
 - No match -> `UNKNOWN` (`FEED_NOT_FOUND`)
 
 `UNKNOWN` findings are logged and not submitted.

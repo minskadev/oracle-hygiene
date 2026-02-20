@@ -571,7 +571,6 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			httpStatusResult ||
 			getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {
 				freshnessObservation,
-				includeDeprecatedStatic: false,
 			})
 		runtime.log(
 			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} code=${statusResult.code} reason=${statusResult.reason} source=${statusResult.source}`,

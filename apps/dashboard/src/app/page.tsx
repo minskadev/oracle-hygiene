@@ -125,7 +125,7 @@ function reasonBadgeClass(code: string): string {
   if (code === "DEPRECATED_FEED" || code === "HEARTBEAT_EXCEEDED") {
     return "reason-badge-critical";
   }
-  if (code === "HEARTBEAT_OK" || code === "RECOMMENDED_FEED") {
+  if (code === "HEARTBEAT_OK") {
     return "reason-badge-good";
   }
   return "reason-badge-neutral";

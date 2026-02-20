@@ -20,8 +20,8 @@ Inputs:
 
 - workflow config (`config.staging.json` / `config.production.json`)
 - `targets[]` with `chainId`, `protocolAddress`, and adapter config
-- static feed status data (`cre/data/feeds/<chainId>.json`)
 - heartbeat metadata (`cre/data/feeds/heartbeats/<chainId>.json`)
+- demo deprecation overrides (`cre/data/feeds/demoDeprecationOverrides.json`)
 
 Pipeline:
 
@@ -40,10 +40,10 @@ Supported adapters:
 
 Status source behavior:
 
-- deprecated static match -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
+- Chainlink deprecating-feeds match -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
+- demo deprecation override (when enabled) -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
 - heartbeat exceeded -> `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`)
 - heartbeat within threshold -> `COMPLIANT` (`HEARTBEAT_OK`)
-- recommended static match -> `COMPLIANT` (`RECOMMENDED_FEED`)
 - no match -> `UNKNOWN` (`FEED_NOT_FOUND`)
 
 ### 2) `OracleRegistry` (`src/OracleRegistry.sol`)
