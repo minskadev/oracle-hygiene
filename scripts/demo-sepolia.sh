@@ -182,6 +182,9 @@ const readVar = (key) => process.env[key] ?? envFromFile[key]
 const repo = readVar('ORACLE_HYGIENE_GITHUB_REPO')
 const enabled = toBool(readVar('ORACLE_HYGIENE_GITHUB_ENABLED'))
 const routesRaw = readVar('ORACLE_HYGIENE_GITHUB_ROUTES_JSON')
+const token = readVar('ORACLE_HYGIENE_GITHUB_TOKEN') || readVar('GITHUB_TOKEN')
+const tokenSecretId = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID')
+const tokenSecretNamespace = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE')
 
 if (!repo && !routesRaw && enabled !== true) {
   process.exit(0)
@@ -206,6 +209,9 @@ const github = {
   ...(readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX')
     ? { issueTitlePrefix: readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX') }
     : {}),
+  ...(token ? { token } : {}),
+  ...(tokenSecretId ? { tokenSecretId } : {}),
+  ...(tokenSecretNamespace ? { tokenSecretNamespace } : {}),
 }
 
 if (routesRaw) {
@@ -318,6 +324,12 @@ if is_truthy "$DEMO_RUN_CRE"; then
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "GITHUB_TOKEN"
+
+  # Ensure workflow code that reads process.env can resolve GitHub notifier settings.
+  # shellcheck disable=SC1090
+  set -a
+  source "$CRE_RUNTIME_ENV_FILE"
+  set +a
 fi
 
 if is_truthy "$DEMO_DEPLOY_INFRA"; then
