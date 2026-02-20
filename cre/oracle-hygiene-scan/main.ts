@@ -28,6 +28,7 @@ import { z } from 'zod'
 import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
 import type { DiscoveryReadClient } from './discovery/adapters/types'
 import { getFeedStatus, type FeedFreshnessObservation } from './feedStatus/source'
+import { getFeedStatusFromHttp } from './feedStatus/http'
 import {
 	buildOracleStatusUpdatedLogTriggerConfig,
 	NotificationDedupeCache,
@@ -562,9 +563,16 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			stats.verifiedFeeds += 1
 		}
 
-		const statusResult = getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {
-			freshnessObservation,
-		})
+		const httpStatusResult = await getFeedStatusFromHttp(
+			discoveredFeed.chainId,
+			discoveredFeed.feedAddress,
+		)
+		const statusResult =
+			httpStatusResult ||
+			getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {
+				freshnessObservation,
+				includeDeprecatedStatic: false,
+			})
 		runtime.log(
 			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} code=${statusResult.code} reason=${statusResult.reason} source=${statusResult.source}`,
 		)

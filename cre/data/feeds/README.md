@@ -8,6 +8,10 @@ Feed heartbeat metadata is chain-specific at:
 
 `data/feeds/heartbeats/<chainId>.json`
 
+Demo deprecation overrides are chain-specific in:
+
+`data/feeds/demoDeprecationOverrides.json`
+
 Schema:
 
 ```json
@@ -35,3 +39,5 @@ Notes:
 * Missing matches resolve to `UNKNOWN`.
 * Heartbeat metadata is used by the scan workflow to emit `HEARTBEAT_OK` /
   `HEARTBEAT_EXCEEDED` reason codes from onchain `latestRoundData().updatedAt`.
+* Runtime deprecation precedence is: Chainlink live deprecations (HTTP) first,
+  then optional demo override entries in `demoDeprecationOverrides.json`.

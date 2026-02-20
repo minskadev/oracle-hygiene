@@ -197,4 +197,17 @@ describe('getFeedStatus', () => {
 			source: 'static',
 		})
 	})
+
+	test('can skip deprecated static matches for HTTP-first resolution flow', () => {
+		const result = getFeedStatus(31337, '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', {
+			includeDeprecatedStatic: false,
+		})
+
+		expect(result).toEqual({
+			status: 'UNKNOWN',
+			code: 'FEED_NOT_FOUND',
+			reason: 'FEED_NOT_FOUND: Feed not found in status list',
+			source: 'static',
+		})
+	})
 })

@@ -1,0 +1,20 @@
+{
+  "11155111": [
+    {
+      "address": "0x1b44F3514812d835EB1BDB0acB33d3fA3351Ee43",
+      "reason": "Demo override (simulated): deterministic NON_COMPLIANT fixture for Sepolia runbook"
+    }
+  ],
+  "31337": [
+    {
+      "address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "reason": "Demo override (simulated): Deprecated feed - stale heartbeat"
+    }
+  ],
+  "7759470850252068959": [
+    {
+      "address": "0x3333333333333333333333333333333333333333",
+      "reason": "Demo override (simulated): deprecated oracle feed used for local reproduction"
+    }
+  ]
+}

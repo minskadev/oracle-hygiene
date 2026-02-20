@@ -95,7 +95,9 @@ Flow:
 
 ## Classification behavior
 
-- Deprecated static list match -> `NON_COMPLIANT` (`DEPRECATED_FEED`) (highest precedence)
+- Chainlink deprecating-feeds live match (HTTP) -> `NON_COMPLIANT` (`DEPRECATED_FEED`, source=`http_live`)
+- If no live match and demo overrides are enabled -> `NON_COMPLIANT`
+  (`DEPRECATED_FEED`, source=`http_demo_override`, simulated demo data)
 - Heartbeat check with freshness observation ->
   - `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`) when stale
   - `COMPLIANT` (`HEARTBEAT_OK`) when fresh
@@ -110,6 +112,7 @@ Flow:
 - Optional per-target override: `targets[].verifyFeeds` (boolean) overrides top-level `verifyFeeds`.
 - Duplicate discovered pairs are removed by `(protocolAddress, feedAddress)`.
 - Heartbeat metadata path: `cre/data/feeds/heartbeats/<chainId>.json`.
+- Demo deprecation override metadata path: `cre/data/feeds/demoDeprecationOverrides.json`.
 - Idempotency skip: submit is skipped when existing onchain report already matches status/reason.
 - `cre/project.yaml` `staging-settings.experimental-chains[].forwarder` must point to a deployed forwarder (use `MockCREForwarder` for local Anvil runs).
 - GitHub notifier dedupe key is based on `chainId + protocol + oracleRef + reasonCode`.
@@ -124,3 +127,8 @@ Flow:
   - `ORACLE_HYGIENE_GITHUB_COMMENT_ON_REPEAT`
   - `ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID`
   - `ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE`
+  - `ORACLE_HYGIENE_CHAINLINK_DEPRECATIONS_URL`
+  - `ORACLE_HYGIENE_CHAINLINK_DEPRECATIONS_TIMEOUT_MS`
+  - `ORACLE_HYGIENE_CHAINLINK_DEPRECATIONS_CACHE_TTL_MS`
+  - `ORACLE_HYGIENE_CHAINLINK_DEPRECATIONS_LIVE_ENABLED`
+  - `ORACLE_HYGIENE_CHAINLINK_DEMO_DEPRECATION_OVERRIDES_ENABLED`
