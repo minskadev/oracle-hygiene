@@ -111,6 +111,7 @@ cast send "$ORACLE_REGISTRY_ADDRESS" "setReporter(address,bool)" "$ORACLE_REGIST
 
 Edit `cre/oracle-hygiene-scan/config.production.json`:
 
+- `evm.registryAddress` -> `$ORACLE_REGISTRY_ADDRESS`
 - `evm.reportReceiverAddress` -> `$ORACLE_REGISTRY_RECEIVER`
 - `targets[]` -> your Sepolia protocol target(s)
 - keep target `chainId` as `11155111`
@@ -134,6 +135,28 @@ Example target:
   }
 }
 ```
+
+Optional GitHub incident automation for NON_COMPLIANT events:
+
+```bash
+export ORACLE_HYGIENE_GITHUB_ENABLED=true
+export ORACLE_HYGIENE_GITHUB_REPO="owner/repo"
+export ORACLE_HYGIENE_GITHUB_TOKEN="ghp_xxx"
+export ORACLE_HYGIENE_GITHUB_LABELS="incident,oracle-hygiene"
+export ORACLE_HYGIENE_GITHUB_ASSIGNEE="github-login"
+```
+
+Or use a CRE secret token:
+
+```bash
+export ORACLE_HYGIENE_GITHUB_ENABLED=true
+export ORACLE_HYGIENE_GITHUB_REPO="owner/repo"
+export ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID="ORACLE_HYGIENE_GITHUB_TOKEN"
+export ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE="secretsNames"
+```
+
+If different protocols should open issues in different repositories, set
+`notifications.github.routes[]` in `cre/oracle-hygiene-scan/config.production.json`.
 
 ## 6) Run one CRE tick and collect tx hashes
 

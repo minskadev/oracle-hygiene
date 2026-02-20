@@ -7,7 +7,9 @@ HANDOFF_FILE="${HANDOFF_FILE:-${ROOT_DIR}/deployments/sepolia-handoff.env}"
 TARGETS_FILE="${TARGETS_FILE:-${ROOT_DIR}/deployments/sepolia-demo-targets.env}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_DIR}/cre/oracle-hygiene-scan/config.production.json}"
 CRE_ENV_FILE="${CRE_ENV_FILE:-${ROOT_DIR}/cre/.env}"
+CRE_RUNTIME_ENV_FILE=""
 CRE_LOG_FILE="${CRE_LOG_FILE:-/tmp/oracle-hygiene-sepolia-demo.log}"
+INCIDENT_TRIGGER_LOG_FILE="${INCIDENT_TRIGGER_LOG_FILE:-/tmp/oracle-hygiene-sepolia-incident.log}"
 DASHBOARD_DIR="${ROOT_DIR}/apps/dashboard"
 DASHBOARD_ENV_FILE="${DASHBOARD_ENV_FILE:-${ROOT_DIR}/apps/dashboard/.env.local}"
 DASHBOARD_HOST="${DASHBOARD_HOST:-127.0.0.1}"
@@ -17,11 +19,13 @@ DASHBOARD_META_FILE="${DASHBOARD_META_FILE:-/tmp/oracle-hygiene-dashboard-sepoli
 
 DEMO_DEPLOY_INFRA="${DEMO_DEPLOY_INFRA:-true}"
 DEMO_RUN_CRE="${DEMO_RUN_CRE:-true}"
+DEMO_RUN_INCIDENT_TRIGGER="${DEMO_RUN_INCIDENT_TRIGGER:-true}"
 DEMO_SET_TARGET2_VERIFY_FALSE="${DEMO_SET_TARGET2_VERIFY_FALSE:-true}"
 DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
 
 EXPLORER_TX_BASE_URL="https://sepolia.etherscan.io/tx/"
+ORACLE_STATUS_UPDATED_TOPIC0="0x701dc46bd5b2c585b3fc6007e2d6d90d11df820d156491dd6f480c96440233cc"
 
 is_truthy() {
   case "$1" in
@@ -33,6 +37,14 @@ is_truthy() {
 log() {
   echo "[demo-sepolia] $*"
 }
+
+cleanup() {
+  if [[ -n "${CRE_RUNTIME_ENV_FILE}" && -f "${CRE_RUNTIME_ENV_FILE}" ]]; then
+    rm -f "${CRE_RUNTIME_ENV_FILE}" || true
+  fi
+}
+
+trap cleanup EXIT
 
 is_port_open() {
   local host="$1"
@@ -111,6 +123,165 @@ upsert_env_var() {
   fi
 }
 
+append_env_var_if_set() {
+  local file="$1"
+  local key="$2"
+  local value="${!key:-}"
+
+  if [[ -n "${value}" ]]; then
+    upsert_env_var "${file}" "${key}" "${value}"
+  fi
+}
+
+apply_github_notifications_config() {
+  local config_file="$1"
+  local env_file="${2:-}"
+
+  node - "$config_file" "$env_file" <<'NODE'
+const fs = require('fs')
+const [configPath, envPath] = process.argv.slice(2)
+
+const toBool = (value) => {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.trim().toLowerCase()
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) return true
+  if (['0', 'false', 'no', 'off'].includes(normalized)) return false
+  return undefined
+}
+
+const parseCsv = (value) => {
+  if (!value) return undefined
+  const items = value.split(',').map((v) => v.trim()).filter(Boolean)
+  return items.length > 0 ? items : undefined
+}
+
+const parseDotEnv = (filePath) => {
+  const values = {}
+  if (!filePath || !fs.existsSync(filePath)) return values
+  const text = fs.readFileSync(filePath, 'utf8')
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) continue
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line)
+    if (!match) continue
+    let value = match[2].trim()
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1)
+    }
+    values[match[1]] = value
+  }
+  return values
+}
+
+const envFromFile = parseDotEnv(envPath)
+const readVar = (key) => process.env[key] ?? envFromFile[key]
+
+const repo = readVar('ORACLE_HYGIENE_GITHUB_REPO')
+const enabled = toBool(readVar('ORACLE_HYGIENE_GITHUB_ENABLED'))
+const routesRaw = readVar('ORACLE_HYGIENE_GITHUB_ROUTES_JSON')
+
+if (!repo && !routesRaw && enabled !== true) {
+  process.exit(0)
+}
+
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+const existingGitHub =
+  config.notifications && typeof config.notifications === 'object' ? config.notifications.github || {} : {}
+const github = {
+  ...existingGitHub,
+  ...(enabled !== undefined ? { enabled } : {}),
+  ...(repo ? { repository: repo } : {}),
+  ...(parseCsv(readVar('ORACLE_HYGIENE_GITHUB_LABELS'))
+    ? { labels: parseCsv(readVar('ORACLE_HYGIENE_GITHUB_LABELS')) }
+    : {}),
+  ...(readVar('ORACLE_HYGIENE_GITHUB_ASSIGNEE')
+    ? { assignee: readVar('ORACLE_HYGIENE_GITHUB_ASSIGNEE') }
+    : {}),
+  ...(toBool(readVar('ORACLE_HYGIENE_GITHUB_COMMENT_ON_REPEAT')) !== undefined
+    ? { commentOnRepeat: toBool(readVar('ORACLE_HYGIENE_GITHUB_COMMENT_ON_REPEAT')) }
+    : {}),
+  ...(readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX')
+    ? { issueTitlePrefix: readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX') }
+    : {}),
+}
+
+if (routesRaw) {
+  try {
+    const parsed = JSON.parse(routesRaw)
+    if (Array.isArray(parsed)) {
+      github.routes = parsed
+    }
+  } catch {
+    // ignore invalid route JSON
+  }
+}
+
+if (!config.notifications || typeof config.notifications !== 'object') {
+  config.notifications = {}
+}
+config.notifications.github = github
+
+fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
+NODE
+}
+
+extract_non_compliant_tx_hash() {
+  local file="$1"
+  grep 'Submitted finding .*status=NON_COMPLIANT' "${file}" \
+    | sed -nE 's/.*txHash=(0x[0-9a-fA-F]{64}).*/\1/p' \
+    | tail -n 1
+}
+
+extract_oracle_status_updated_event_index() {
+  local tx_hash="$1"
+  local rpc_url="$2"
+  local topic0="$3"
+  local receipt_payload=""
+  local attempt=0
+
+  for attempt in $(seq 1 30); do
+    receipt_payload="$(cast rpc --rpc-url "${rpc_url}" eth_getTransactionReceipt "${tx_hash}" 2>/dev/null || true)"
+    if [[ -n "${receipt_payload}" ]] && [[ "${receipt_payload}" != "null" ]]; then
+      break
+    fi
+    sleep 1
+  done
+
+  if [[ -z "${receipt_payload}" ]]; then
+    return 1
+  fi
+
+  node - "${topic0}" "${receipt_payload}" <<'NODE'
+const [topic0, rawArg] = process.argv.slice(2)
+const raw = (rawArg || '').trim()
+if (!raw) {
+  process.exit(1)
+}
+
+const payload = JSON.parse(raw)
+const receipt = payload && typeof payload === 'object' && payload.result ? payload.result : payload
+if (!receipt || receipt === 'null') {
+  process.exit(1)
+}
+
+const logs = Array.isArray(receipt.logs) ? receipt.logs : []
+const index = logs.findIndex((entry) => {
+  const entryTopics = Array.isArray(entry?.topics) ? entry.topics : []
+  const firstTopic = typeof entryTopics[0] === 'string' ? entryTopics[0] : ''
+  return firstTopic.toLowerCase() === topic0.toLowerCase()
+})
+
+if (index < 0) {
+  process.exit(1)
+}
+
+process.stdout.write(String(index))
+NODE
+}
+
 require_cmd node
 require_cmd cast
 require_cmd forge
@@ -134,6 +305,19 @@ if is_truthy "$DEMO_RUN_CRE"; then
     echo "Missing CRE env file: ${CRE_ENV_FILE}" >&2
     exit 1
   fi
+
+  CRE_RUNTIME_ENV_FILE="$(mktemp /tmp/oracle-hygiene-sepolia-cre-env.XXXXXX)"
+  cp "$CRE_ENV_FILE" "$CRE_RUNTIME_ENV_FILE"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ENABLED"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_REPO"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_LABELS"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ASSIGNEE"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_COMMENT_ON_REPEAT"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "GITHUB_TOKEN"
 fi
 
 if is_truthy "$DEMO_DEPLOY_INFRA"; then
@@ -167,10 +351,15 @@ if (Array.isArray(config.targets) && config.targets.length >= 2) {
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
 NODE
 fi
+apply_github_notifications_config "$CONFIG_FILE" "${CRE_RUNTIME_ENV_FILE:-${CRE_ENV_FILE}}"
 
 CRE_SMOKE_TX_HASH=""
+INCIDENT_TRIGGER_EXECUTED="false"
+INCIDENT_TRIGGER_TX_HASH=""
+INCIDENT_TRIGGER_EVENT_INDEX=""
+INCIDENT_TRIGGER_RESULT=""
 if is_truthy "$DEMO_RUN_CRE"; then
-  cre -R "${ROOT_DIR}/cre" -e "${CRE_ENV_FILE}" -T production-settings workflow simulate ./oracle-hygiene-scan \
+  cre -R "${ROOT_DIR}/cre" -e "${CRE_RUNTIME_ENV_FILE}" -T production-settings workflow simulate ./oracle-hygiene-scan \
     --broadcast \
     --non-interactive \
     --trigger-index 0 | tee "$CRE_LOG_FILE"
@@ -179,6 +368,35 @@ if is_truthy "$DEMO_RUN_CRE"; then
   if [[ -n "$CRE_SMOKE_TX_HASH" && -f "$HANDOFF_FILE" ]]; then
     upsert_env_var "$HANDOFF_FILE" "CRE_SMOKE_TX_HASH" "$CRE_SMOKE_TX_HASH"
     upsert_env_var "$HANDOFF_FILE" "CRE_SMOKE_TX_URL" "${EXPLORER_TX_BASE_URL}${CRE_SMOKE_TX_HASH}"
+  fi
+
+  if is_truthy "$DEMO_RUN_INCIDENT_TRIGGER"; then
+    INCIDENT_TRIGGER_TX_HASH="$(extract_non_compliant_tx_hash "$CRE_LOG_FILE" || true)"
+    if [[ -z "${INCIDENT_TRIGGER_TX_HASH}" ]]; then
+      echo "Failed to locate NON_COMPLIANT submission tx hash for incident trigger replay." >&2
+      exit 1
+    fi
+
+    INCIDENT_TRIGGER_EVENT_INDEX="$(
+      extract_oracle_status_updated_event_index \
+        "${INCIDENT_TRIGGER_TX_HASH}" \
+        "${TESTNET_RPC_URL}" \
+        "${ORACLE_STATUS_UPDATED_TOPIC0}" || true
+    )"
+    if [[ -z "${INCIDENT_TRIGGER_EVENT_INDEX}" ]]; then
+      echo "Failed to locate OracleStatusUpdated event index in tx ${INCIDENT_TRIGGER_TX_HASH}." >&2
+      exit 1
+    fi
+
+    log "Running CRE workflow incident trigger for tx=${INCIDENT_TRIGGER_TX_HASH} eventIndex=${INCIDENT_TRIGGER_EVENT_INDEX}."
+    cre -R "${ROOT_DIR}/cre" -e "${CRE_RUNTIME_ENV_FILE}" -T production-settings workflow simulate ./oracle-hygiene-scan \
+      --non-interactive \
+      --trigger-index 1 \
+      --evm-tx-hash "${INCIDENT_TRIGGER_TX_HASH}" \
+      --evm-event-index "${INCIDENT_TRIGGER_EVENT_INDEX}" | tee "$INCIDENT_TRIGGER_LOG_FILE"
+
+    INCIDENT_TRIGGER_EXECUTED="true"
+    INCIDENT_TRIGGER_RESULT="$(grep 'nonCompliantIncident result' "$INCIDENT_TRIGGER_LOG_FILE" | tail -n 1 || true)"
   fi
 fi
 
@@ -308,6 +526,14 @@ fi
 if [[ -n "$CRE_SMOKE_TX_HASH" ]]; then
   echo "CRE_SMOKE_TX_HASH=${CRE_SMOKE_TX_HASH}"
   echo "CRE_SMOKE_TX_URL=${EXPLORER_TX_BASE_URL}${CRE_SMOKE_TX_HASH}"
+fi
+if is_truthy "$DEMO_RUN_INCIDENT_TRIGGER"; then
+  echo "INCIDENT_TRIGGER_EXECUTED=${INCIDENT_TRIGGER_EXECUTED}"
+  echo "INCIDENT_TRIGGER_TX_HASH=${INCIDENT_TRIGGER_TX_HASH}"
+  echo "INCIDENT_TRIGGER_EVENT_INDEX=${INCIDENT_TRIGGER_EVENT_INDEX}"
+  if [[ -n "${INCIDENT_TRIGGER_RESULT}" ]]; then
+    echo "INCIDENT_TRIGGER_RESULT=${INCIDENT_TRIGGER_RESULT}"
+  fi
 fi
 echo "DASHBOARD_URL=${DASHBOARD_URL}"
 echo "NEXT_STEPS=Open DASHBOARD_SHARE_LINK_A or DASHBOARD_SHARE_LINK_B and click Load reports"
