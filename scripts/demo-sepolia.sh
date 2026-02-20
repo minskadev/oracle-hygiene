@@ -20,7 +20,7 @@ DASHBOARD_META_FILE="${DASHBOARD_META_FILE:-/tmp/oracle-hygiene-dashboard-sepoli
 DEMO_DEPLOY_INFRA="${DEMO_DEPLOY_INFRA:-true}"
 DEMO_RUN_CRE="${DEMO_RUN_CRE:-true}"
 DEMO_RUN_INCIDENT_TRIGGER="${DEMO_RUN_INCIDENT_TRIGGER:-true}"
-DEMO_SET_TARGET2_VERIFY_FALSE="${DEMO_SET_TARGET2_VERIFY_FALSE:-true}"
+DEMO_SET_TARGET2_VERIFY_FALSE="${DEMO_SET_TARGET2_VERIFY_FALSE:-false}"
 DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
 
@@ -341,6 +341,7 @@ fi
 SEPOLIA_PROTOCOL_TARGETS="$SEPOLIA_PROTOCOL_TARGETS" "${ROOT_DIR}/scripts/update-production-config-from-handoff.sh"
 
 if is_truthy "$DEMO_SET_TARGET2_VERIFY_FALSE"; then
+  log "Emergency override enabled: setting target #2 verifyFeeds=false."
   node - "$CONFIG_FILE" <<'NODE'
 const fs = require('fs')
 const configPath = process.argv[2]

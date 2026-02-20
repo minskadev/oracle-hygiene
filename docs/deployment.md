@@ -64,6 +64,13 @@ One-command path:
 ./scripts/demo-sepolia.sh
 ```
 
+Default behavior is verification-first: all configured targets keep `verifyFeeds` enabled.
+Emergency-only fallback for target #2:
+
+```bash
+DEMO_SET_TARGET2_VERIFY_FALSE=true ./scripts/demo-sepolia.sh
+```
+
 Fast path (recommended): run the deployment + handoff script, then sync production config.
 
 ```bash

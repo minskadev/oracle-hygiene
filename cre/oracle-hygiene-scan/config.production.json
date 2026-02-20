@@ -20,7 +20,6 @@
       "chainId": 11155111,
       "protocolAddress": "0x179Cc18df853a3a7582d960E2Bc149ba63d34F8C",
       "label": "sepolia-target-2",
-      "verifyFeeds": false,
       "adapter": {
         "type": "abi-getter"
       }

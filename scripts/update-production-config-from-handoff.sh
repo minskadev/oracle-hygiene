@@ -72,7 +72,7 @@ config.evm = {
   gasLimit: String(config?.evm?.gasLimit || '800000'),
 }
 
-config.verifyFeeds = config.verifyFeeds ?? true
+config.verifyFeeds = true
 config.targets = rawTargets.map((protocolAddress, index) => ({
   chainId: 11155111,
   protocolAddress,
