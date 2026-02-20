@@ -32,6 +32,11 @@ type ResolvedStaticStatus = {
 
 export type ChainReference = number | string
 
+type ResolveStaticFeedStatusOptions = {
+	includeDeprecated?: boolean
+	includeRecommended?: boolean
+}
+
 const bundledFeedLists: Record<string, unknown> = {
 	'11155111': feedList11155111,
 	'31337': feedList31337,
@@ -81,22 +86,33 @@ const loadStaticFeedList = (chainReference: ChainReference): StaticFeedList => {
 export const resolveStaticFeedStatus = (
 	chainReference: ChainReference,
 	normalizedFeedAddress: string,
+	options: ResolveStaticFeedStatusOptions = {},
 ): ResolvedStaticStatus | null => {
+	const includeDeprecated = options.includeDeprecated ?? true
+	const includeRecommended = options.includeRecommended ?? true
 	const feedList = loadStaticFeedList(chainReference)
 
-	const deprecatedMatch = feedList.deprecated.find((entry) => entry.address === normalizedFeedAddress)
-	if (deprecatedMatch) {
-		return {
-			status: 'NON_COMPLIANT',
-			reason: deprecatedMatch.reason,
+	if (includeDeprecated) {
+		const deprecatedMatch = feedList.deprecated.find(
+			(entry) => entry.address === normalizedFeedAddress,
+		)
+		if (deprecatedMatch) {
+			return {
+				status: 'NON_COMPLIANT',
+				reason: deprecatedMatch.reason,
+			}
 		}
 	}
 
-	const recommendedMatch = feedList.recommended.find((entry) => entry.address === normalizedFeedAddress)
-	if (recommendedMatch) {
-		return {
-			status: 'COMPLIANT',
-			reason: recommendedMatch.reason || 'Feed is in recommended list',
+	if (includeRecommended) {
+		const recommendedMatch = feedList.recommended.find(
+			(entry) => entry.address === normalizedFeedAddress,
+		)
+		if (recommendedMatch) {
+			return {
+				status: 'COMPLIANT',
+				reason: recommendedMatch.reason || 'Feed is in recommended list',
+			}
 		}
 	}
 

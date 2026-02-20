@@ -4,7 +4,7 @@ import { resolveFeedHeartbeat } from './heartbeatList'
 
 export type FeedStatus = 'UNKNOWN' | 'COMPLIANT' | 'NON_COMPLIANT'
 
-export type FeedStatusSource = 'static' | 'heartbeat'
+export type FeedStatusSource = 'static' | 'heartbeat' | 'http_live' | 'http_demo_override'
 
 export type FeedStatusCode =
 	| 'INVALID_FEED_ADDRESS'
@@ -21,6 +21,7 @@ export type FeedFreshnessObservation = {
 
 type FeedStatusOptions = {
 	freshnessObservation?: FeedFreshnessObservation
+	includeDeprecatedStatic?: boolean
 }
 
 export type FeedStatusResult = {
@@ -58,7 +59,11 @@ export const getFeedStatus = (
 	}
 
 	const normalizedFeedAddress = feedAddress.toLowerCase()
-	const resolvedStatus = resolveStaticFeedStatus(chainReference, normalizedFeedAddress)
+	const includeDeprecatedStatic = options.includeDeprecatedStatic ?? true
+	const resolvedStatus = resolveStaticFeedStatus(chainReference, normalizedFeedAddress, {
+		includeDeprecated: includeDeprecatedStatic,
+		includeRecommended: true,
+	})
 
 	// Deprecated feed status remains highest-precedence to preserve existing behavior.
 	if (resolvedStatus?.status === 'NON_COMPLIANT') {
