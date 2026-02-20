@@ -149,6 +149,9 @@ const readVar = (key) => process.env[key] ?? envFromFile[key]
 const repo = readVar('ORACLE_HYGIENE_GITHUB_REPO')
 const enabled = toBool(readVar('ORACLE_HYGIENE_GITHUB_ENABLED'))
 const routesRaw = readVar('ORACLE_HYGIENE_GITHUB_ROUTES_JSON')
+const token = readVar('ORACLE_HYGIENE_GITHUB_TOKEN') || readVar('GITHUB_TOKEN')
+const tokenSecretId = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID')
+const tokenSecretNamespace = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE')
 
 if (!repo && !routesRaw && enabled !== true) {
   process.exit(0)
@@ -173,6 +176,9 @@ const github = {
   ...(readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX')
     ? { issueTitlePrefix: readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX') }
     : {}),
+  ...(token ? { token } : {}),
+  ...(tokenSecretId ? { tokenSecretId } : {}),
+  ...(tokenSecretNamespace ? { tokenSecretNamespace } : {}),
 }
 
 if (routesRaw) {
