@@ -6,9 +6,11 @@ ENV_FILE="${ENV_FILE:-${ROOT_DIR}/.env}"
 HANDOFF_FILE="${HANDOFF_FILE:-${ROOT_DIR}/deployments/sepolia-handoff.env}"
 TARGETS_FILE="${TARGETS_FILE:-${ROOT_DIR}/deployments/sepolia-demo-targets.env}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_DIR}/cre/oracle-hygiene-scan/config.production.json}"
+HEARTBEAT_FIXTURE="${HEARTBEAT_FIXTURE:-${ROOT_DIR}/cre/data/feeds/heartbeats/11155111.json}"
 CRE_ENV_FILE="${CRE_ENV_FILE:-${ROOT_DIR}/cre/.env}"
 CRE_RUNTIME_ENV_FILE=""
 CRE_LOG_FILE="${CRE_LOG_FILE:-/tmp/oracle-hygiene-sepolia-demo.log}"
+CRE_LOG_FILE_AFTER="${CRE_LOG_FILE_AFTER:-/tmp/oracle-hygiene-sepolia-demo-after.log}"
 INCIDENT_TRIGGER_LOG_FILE="${INCIDENT_TRIGGER_LOG_FILE:-/tmp/oracle-hygiene-sepolia-incident.log}"
 DASHBOARD_DIR="${ROOT_DIR}/apps/dashboard"
 DASHBOARD_ENV_FILE="${DASHBOARD_ENV_FILE:-${ROOT_DIR}/apps/dashboard/.env.local}"
@@ -20,6 +22,7 @@ DASHBOARD_META_FILE="${DASHBOARD_META_FILE:-/tmp/oracle-hygiene-dashboard-sepoli
 DEMO_DEPLOY_INFRA="${DEMO_DEPLOY_INFRA:-true}"
 DEMO_RUN_CRE="${DEMO_RUN_CRE:-true}"
 DEMO_RUN_INCIDENT_TRIGGER="${DEMO_RUN_INCIDENT_TRIGGER:-true}"
+DEMO_RUN_REMEDIATION_REPLAY="${DEMO_RUN_REMEDIATION_REPLAY:-true}"
 DEMO_SET_TARGET2_VERIFY_FALSE="${DEMO_SET_TARGET2_VERIFY_FALSE:-false}"
 DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
@@ -139,6 +142,107 @@ append_env_var_if_set() {
   if [[ -n "${value}" ]]; then
     upsert_env_var "${file}" "${key}" "${value}"
   fi
+}
+
+normalize_uint() {
+  local value
+  value="$(echo "$1" | tr -d '[:space:]')"
+  if [[ "$value" =~ ^0x[0-9a-fA-F]+$ ]]; then
+    printf '%d' "$((value))"
+    return 0
+  fi
+  if [[ "$value" =~ ^[0-9]+$ ]]; then
+    printf '%s' "$value"
+    return 0
+  fi
+  return 1
+}
+
+extract_status_summary_value() {
+  local file="$1"
+  local key="$2"
+  local summary_line
+  summary_line="$(grep 'statusSummary ' "${file}" | tail -n 1 || true)"
+  if [[ -z "${summary_line}" ]]; then
+    return 1
+  fi
+
+  echo "${summary_line}" | sed -nE "s/.*${key}=([0-9]+).*/\1/p"
+}
+
+extract_protocol_code_count() {
+  local file="$1"
+  local protocol_address="$2"
+  local code="$3"
+  grep -c "feedClassification protocolAddress=${protocol_address} .* code=${code} " "${file}" || true
+}
+
+extract_target_summary_value() {
+  local file="$1"
+  local target_index="$2"
+  local key="$3"
+  local target_line
+  target_line="$(grep "targetIndex=${target_index} " "${file}" | tail -n 1 || true)"
+  if [[ -z "${target_line}" ]]; then
+    return 1
+  fi
+
+  echo "${target_line}" | sed -nE "s/.*${key}=([0-9]+).*/\1/p"
+}
+
+update_sepolia_heartbeat_fixture() {
+  local fixture_file="$1"
+  local stale_feed="$2"
+  local healthy_feed="$3"
+  local heartbeat_seconds="$4"
+
+  node - "${fixture_file}" "${stale_feed}" "${healthy_feed}" "${heartbeat_seconds}" <<'NODE'
+const fs = require('fs')
+
+const [fixturePath, staleFeed, healthyFeed, heartbeatRaw] = process.argv.slice(2)
+const heartbeatSeconds = Number(heartbeatRaw)
+if (!Number.isInteger(heartbeatSeconds) || heartbeatSeconds <= 0) {
+  throw new Error(`Invalid heartbeatSeconds: ${heartbeatRaw}`)
+}
+
+const normalizeAddress = (value) => String(value || '').trim().toLowerCase()
+const stale = normalizeAddress(staleFeed)
+const healthy = normalizeAddress(healthyFeed)
+if (!/^0x[0-9a-f]{40}$/.test(stale) || !/^0x[0-9a-f]{40}$/.test(healthy)) {
+  throw new Error('Invalid stale/healthy feed address')
+}
+
+let parsed = { heartbeats: [] }
+if (fs.existsSync(fixturePath)) {
+  const raw = fs.readFileSync(fixturePath, 'utf8')
+  const json = JSON.parse(raw)
+  if (json && typeof json === 'object' && Array.isArray(json.heartbeats)) {
+    parsed = json
+  }
+}
+
+const byAddress = new Map()
+for (const entry of parsed.heartbeats) {
+  const address = normalizeAddress(entry?.address)
+  const existingHeartbeat = Number(entry?.heartbeatSeconds)
+  if (!/^0x[0-9a-f]{40}$/.test(address) || !Number.isInteger(existingHeartbeat) || existingHeartbeat <= 0) {
+    continue
+  }
+  byAddress.set(address, {
+    address,
+    heartbeatSeconds: existingHeartbeat,
+  })
+}
+
+byAddress.set(stale, { address: stale, heartbeatSeconds })
+byAddress.set(healthy, { address: healthy, heartbeatSeconds })
+
+const output = {
+  heartbeats: Array.from(byAddress.values()),
+}
+
+fs.writeFileSync(fixturePath, `${JSON.stringify(output, null, 2)}\n`)
+NODE
 }
 
 read_receiver_reporter_allowlist_status() {
@@ -526,6 +630,99 @@ process.stdout.write(String(index))
 NODE
 }
 
+extract_workflow_result_metric() {
+  local file="$1"
+  local metric="$2"
+  node - "$file" "$metric" <<'NODE'
+const fs = require('fs')
+
+const [filePath, metric] = process.argv.slice(2)
+const text = fs.readFileSync(filePath, 'utf8')
+const lines = text.split(/\r?\n/)
+
+const tryParseJsonObject = (raw) => {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return null
+  }
+
+  const attempts = [trimmed]
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    attempts.push(trimmed.slice(1, -1))
+  }
+
+  for (const attempt of attempts) {
+    try {
+      let parsed = JSON.parse(attempt)
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed)
+      }
+      if (parsed && typeof parsed === 'object') {
+        return parsed
+      }
+    } catch {
+      // best-effort parse across candidate formats
+    }
+  }
+
+  return null
+}
+
+const candidates = []
+for (let i = 0; i < lines.length; i += 1) {
+  const line = lines[i]
+  if (!line.includes('Workflow Simulation Result')) {
+    continue
+  }
+
+  const split = line.split('Workflow Simulation Result:')
+  if (split.length > 1 && split[1].trim().length > 0) {
+    candidates.push(split[1])
+  }
+
+  for (let j = i + 1; j < Math.min(lines.length, i + 8); j += 1) {
+    if (lines[j].trim().length > 0) {
+      candidates.push(lines[j])
+    }
+  }
+}
+
+let parsed = null
+for (const candidate of candidates) {
+  parsed = tryParseJsonObject(candidate)
+  if (parsed) {
+    break
+  }
+}
+
+if (!parsed) {
+  process.exit(1)
+}
+
+const compliant = Number(parsed.compliantCount)
+const discovered = Number(parsed.discoveredCandidates)
+const nonCompliant = Array.isArray(parsed.targetStats)
+  ? parsed.targetStats.reduce((sum, entry) => sum + Number(entry?.nonCompliantFeeds || 0), 0)
+  : Number(parsed.nonCompliantCount)
+
+const metrics = {
+  compliant,
+  nonCompliant,
+  discovered,
+}
+
+const value = metrics[metric]
+if (!Number.isFinite(value)) {
+  process.exit(1)
+}
+
+process.stdout.write(String(Math.trunc(value)))
+NODE
+}
+
 require_cmd node
 require_cmd cast
 require_cmd forge
@@ -588,8 +785,33 @@ if [[ -z "${SEPOLIA_PROTOCOL_TARGETS:-}" ]]; then
   echo "SEPOLIA_PROTOCOL_TARGETS missing from ${TARGETS_FILE}" >&2
   exit 1
 fi
+SEPOLIA_PROTOCOL_ADAPTERS="${SEPOLIA_PROTOCOL_ADAPTERS:-}"
+SEPOLIA_HEALTHY_HEARTBEAT_FEED="${DEMO_SEPOLIA_HEALTHY_HEARTBEAT_FEED:-${DEMO_SEPOLIA_COMPLIANT_FEED:-}}"
+SEPOLIA_STALE_HEARTBEAT_FEED="${DEMO_SEPOLIA_STALE_HEARTBEAT_FEED:-${DEMO_SEPOLIA_MIXED_NON_COMPLIANT_FEED:-${DEMO_SEPOLIA_NON_COMPLIANT_FEED:-}}}"
+SEPOLIA_TARGET2_NON_COMPLIANT_FEED="${DEMO_SEPOLIA_NON_COMPLIANT_FEED:-${SEPOLIA_STALE_HEARTBEAT_FEED:-}}"
+SEPOLIA_HEARTBEAT_SECONDS="${DEMO_SEPOLIA_HEARTBEAT_SECONDS:-3600}"
+SEPOLIA_FEEDS_MUTABLE="${DEMO_SEPOLIA_FEEDS_MUTABLE:-false}"
 
-SEPOLIA_PROTOCOL_TARGETS="$SEPOLIA_PROTOCOL_TARGETS" "${ROOT_DIR}/scripts/update-production-config-from-handoff.sh"
+if [[ ! "${SEPOLIA_HEARTBEAT_SECONDS}" =~ ^[0-9]+$ || "${SEPOLIA_HEARTBEAT_SECONDS}" -le 0 ]]; then
+  echo "DEMO_SEPOLIA_HEARTBEAT_SECONDS must be a positive integer in ${TARGETS_FILE}." >&2
+  exit 1
+fi
+if [[ ! "${SEPOLIA_HEALTHY_HEARTBEAT_FEED}" =~ ^0x[0-9a-fA-F]{40}$ || ! "${SEPOLIA_STALE_HEARTBEAT_FEED}" =~ ^0x[0-9a-fA-F]{40}$ || ! "${SEPOLIA_TARGET2_NON_COMPLIANT_FEED}" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+  echo "Missing valid heartbeat feed addresses in ${TARGETS_FILE}." >&2
+  exit 1
+fi
+
+log "Updating Sepolia heartbeat fixture ${HEARTBEAT_FIXTURE} with stale=${SEPOLIA_STALE_HEARTBEAT_FEED} healthy=${SEPOLIA_HEALTHY_HEARTBEAT_FEED} heartbeatSeconds=${SEPOLIA_HEARTBEAT_SECONDS}."
+update_sepolia_heartbeat_fixture "${HEARTBEAT_FIXTURE}" "${SEPOLIA_STALE_HEARTBEAT_FEED}" "${SEPOLIA_HEALTHY_HEARTBEAT_FEED}" "${SEPOLIA_HEARTBEAT_SECONDS}"
+
+SEPOLIA_PROTOCOL_TARGETS="$SEPOLIA_PROTOCOL_TARGETS" \
+SEPOLIA_PROTOCOL_ADAPTERS="$SEPOLIA_PROTOCOL_ADAPTERS" \
+  "${ROOT_DIR}/scripts/update-production-config-from-handoff.sh"
+SEPOLIA_TARGET2_PROTOCOL="$(echo "${SEPOLIA_PROTOCOL_TARGETS}" | cut -d',' -f2 | tr -d '[:space:]')"
+if [[ ! "${SEPOLIA_TARGET2_PROTOCOL}" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+  echo "Failed to resolve target #2 protocol from SEPOLIA_PROTOCOL_TARGETS." >&2
+  exit 1
+fi
 
 if is_truthy "$DEMO_SET_TARGET2_VERIFY_FALSE"; then
   log "Emergency override enabled: setting target #2 verifyFeeds=false."
@@ -615,6 +837,23 @@ fi
 source "$HANDOFF_FILE"
 
 CRE_SMOKE_TX_HASH=""
+TX_HASHES=()
+HEARTBEAT_OK_COUNT=""
+HEARTBEAT_EXCEEDED_COUNT=""
+HEARTBEAT_SOURCE_COUNT=""
+PHASE1_COMPLIANT_COUNT=""
+PHASE1_NON_COMPLIANT_COUNT=""
+PHASE1_TARGET2_NON_COMPLIANT_COUNT=""
+PHASE1_TARGET2_DEPRECATED_COUNT=""
+REMEDIATION_TX_HASH=""
+PHASE2_COMPLIANT_COUNT=""
+PHASE2_NON_COMPLIANT_COUNT=""
+PHASE2_TARGET2_NON_COMPLIANT_COUNT=""
+PHASE2_TARGET2_DEPRECATED_COUNT=""
+HEARTBEAT_OK_COUNT_AFTER=""
+HEARTBEAT_EXCEEDED_COUNT_AFTER=""
+HEALTHY_FEED_SYNC_TX_HASH=""
+STALE_FEED_PRIME_TX_HASH=""
 INCIDENT_TRIGGER_EXECUTED="false"
 INCIDENT_TRIGGER_TX_HASH=""
 INCIDENT_TRIGGER_EVENT_INDEX=""
@@ -622,15 +861,98 @@ INCIDENT_TRIGGER_RESULT=""
 if is_truthy "$DEMO_RUN_CRE"; then
   enable_receiver_reporter_for_demo
 
+  if is_truthy "${SEPOLIA_FEEDS_MUTABLE}"; then
+    HEALTHY_FEED_SYNC_UPDATED_AT_RAW="$(cast block latest --rpc-url "${TESTNET_RPC_URL}" --field timestamp 2>/dev/null || true)"
+    HEALTHY_FEED_SYNC_UPDATED_AT="$(normalize_uint "${HEALTHY_FEED_SYNC_UPDATED_AT_RAW:-}" || true)"
+    if [[ -z "${HEALTHY_FEED_SYNC_UPDATED_AT}" ]]; then
+      HEALTHY_FEED_SYNC_UPDATED_AT="$(date +%s)"
+    fi
+
+    log "Syncing healthy heartbeat feed ${SEPOLIA_HEALTHY_HEARTBEAT_FEED} with updatedAt=${HEALTHY_FEED_SYNC_UPDATED_AT}."
+    HEALTHY_FEED_SYNC_SEND_OUTPUT="$(
+      cast send "${SEPOLIA_HEALTHY_HEARTBEAT_FEED}" "setUpdatedAt(uint256)" "${HEALTHY_FEED_SYNC_UPDATED_AT}" \
+        --rpc-url "${TESTNET_RPC_URL}" \
+        --private-key "${TESTNET_PRIVATE_KEY}" 2>&1
+    )"
+    HEALTHY_FEED_SYNC_TX_HASH="$(echo "${HEALTHY_FEED_SYNC_SEND_OUTPUT}" | grep -Eo '0x[0-9a-fA-F]{64}' | head -n 1 || true)"
+    if [[ -z "${HEALTHY_FEED_SYNC_TX_HASH}" ]]; then
+      echo "Failed to parse healthy feed sync tx hash." >&2
+      echo "${HEALTHY_FEED_SYNC_SEND_OUTPUT}" >&2
+      exit 1
+    fi
+
+    STALE_FEED_PRIME_UPDATED_AT=$((HEALTHY_FEED_SYNC_UPDATED_AT - SEPOLIA_HEARTBEAT_SECONDS - 300))
+    if [[ "${STALE_FEED_PRIME_UPDATED_AT}" -le 0 ]]; then
+      STALE_FEED_PRIME_UPDATED_AT=1
+    fi
+    log "Priming stale heartbeat feed ${SEPOLIA_STALE_HEARTBEAT_FEED} with updatedAt=${STALE_FEED_PRIME_UPDATED_AT}."
+    STALE_FEED_PRIME_SEND_OUTPUT="$(
+      cast send "${SEPOLIA_STALE_HEARTBEAT_FEED}" "setUpdatedAt(uint256)" "${STALE_FEED_PRIME_UPDATED_AT}" \
+        --rpc-url "${TESTNET_RPC_URL}" \
+        --private-key "${TESTNET_PRIVATE_KEY}" 2>&1
+    )"
+    STALE_FEED_PRIME_TX_HASH="$(echo "${STALE_FEED_PRIME_SEND_OUTPUT}" | grep -Eo '0x[0-9a-fA-F]{64}' | head -n 1 || true)"
+    if [[ -z "${STALE_FEED_PRIME_TX_HASH}" ]]; then
+      echo "Failed to parse stale feed prime tx hash." >&2
+      echo "${STALE_FEED_PRIME_SEND_OUTPUT}" >&2
+      exit 1
+    fi
+  fi
+
+  log "Running CRE workflow phase 1."
   cre -R "${ROOT_DIR}/cre" -e "${CRE_RUNTIME_ENV_FILE}" -T production-settings workflow simulate ./oracle-hygiene-scan \
     --broadcast \
     --non-interactive \
     --trigger-index 0 | tee "$CRE_LOG_FILE"
 
+  mapfile -t TX_HASHES < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "$CRE_LOG_FILE" | sed 's/txHash=//' | awk '!seen[$0]++')
+  if [[ "${#TX_HASHES[@]}" -eq 0 ]]; then
+    echo "No submission tx hashes found in phase-1 CRE output." >&2
+    exit 1
+  fi
+
   CRE_SMOKE_TX_HASH="$(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "$CRE_LOG_FILE" | sed 's/txHash=//' | tail -n 1 || true)"
   if [[ -n "$CRE_SMOKE_TX_HASH" && -f "$HANDOFF_FILE" ]]; then
     upsert_env_var "$HANDOFF_FILE" "CRE_SMOKE_TX_HASH" "$CRE_SMOKE_TX_HASH"
     upsert_env_var "$HANDOFF_FILE" "CRE_SMOKE_TX_URL" "${EXPLORER_TX_BASE_URL}${CRE_SMOKE_TX_HASH}"
+  fi
+
+  HEARTBEAT_OK_COUNT="$(grep -c 'code=HEARTBEAT_OK' "$CRE_LOG_FILE" || true)"
+  HEARTBEAT_EXCEEDED_COUNT="$(grep -c 'code=HEARTBEAT_EXCEEDED' "$CRE_LOG_FILE" || true)"
+  HEARTBEAT_SOURCE_COUNT="$(grep -c 'source=heartbeat' "$CRE_LOG_FILE" || true)"
+  PHASE1_COMPLIANT_COUNT="$(extract_status_summary_value "$CRE_LOG_FILE" compliant || true)"
+  PHASE1_NON_COMPLIANT_COUNT="$(extract_status_summary_value "$CRE_LOG_FILE" nonCompliant || true)"
+  if [[ -z "${PHASE1_COMPLIANT_COUNT}" ]]; then
+    PHASE1_COMPLIANT_COUNT="$(extract_workflow_result_metric "$CRE_LOG_FILE" compliant || true)"
+  fi
+  if [[ -z "${PHASE1_NON_COMPLIANT_COUNT}" ]]; then
+    PHASE1_NON_COMPLIANT_COUNT="$(extract_workflow_result_metric "$CRE_LOG_FILE" nonCompliant || true)"
+  fi
+  if [[ -z "${PHASE1_COMPLIANT_COUNT}" || -z "${PHASE1_NON_COMPLIANT_COUNT}" ]]; then
+    echo "Missing phase-1 metrics in CRE output." >&2
+    exit 1
+  fi
+  PHASE1_TARGET2_NON_COMPLIANT_COUNT="$(extract_target_summary_value "$CRE_LOG_FILE" 1 nonCompliant || true)"
+  if [[ -z "${PHASE1_TARGET2_NON_COMPLIANT_COUNT}" ]]; then
+    echo "Missing phase-1 target #2 non-compliant metric in CRE output." >&2
+    exit 1
+  fi
+  if [[ "${PHASE1_NON_COMPLIANT_COUNT}" -eq 0 ]]; then
+    echo "Expected at least one non-compliant finding in phase 1." >&2
+    exit 1
+  fi
+  if [[ "${PHASE1_TARGET2_NON_COMPLIANT_COUNT}" -eq 0 ]]; then
+    echo "Expected target #2 to be non-compliant in phase 1." >&2
+    exit 1
+  fi
+  PHASE1_TARGET2_DEPRECATED_COUNT="$(extract_protocol_code_count "$CRE_LOG_FILE" "$SEPOLIA_TARGET2_PROTOCOL" "DEPRECATED_FEED")"
+  if [[ "${PHASE1_TARGET2_DEPRECATED_COUNT}" -eq 0 ]]; then
+    echo "Expected target #2 to be NON_COMPLIANT due to DEPRECATED_FEED in phase 1." >&2
+    exit 1
+  fi
+  if [[ "${HEARTBEAT_EXCEEDED_COUNT}" -eq 0 || "${HEARTBEAT_SOURCE_COUNT}" -eq 0 ]]; then
+    echo "Expected phase-1 heartbeat failure evidence (HEARTBEAT_EXCEEDED, source=heartbeat)." >&2
+    exit 1
   fi
 
   if is_truthy "$DEMO_RUN_INCIDENT_TRIGGER"; then
@@ -667,12 +989,92 @@ if is_truthy "$DEMO_RUN_CRE"; then
     fi
   fi
 
+  if is_truthy "$DEMO_RUN_REMEDIATION_REPLAY"; then
+    if ! is_truthy "${SEPOLIA_FEEDS_MUTABLE}"; then
+      echo "Remediation replay requires mutable Sepolia demo feeds (DEMO_SEPOLIA_FEEDS_MUTABLE=true)." >&2
+      exit 1
+    fi
+
+    REMEDIATION_UPDATED_AT_RAW="$(cast block latest --rpc-url "${TESTNET_RPC_URL}" --field timestamp 2>/dev/null || true)"
+    REMEDIATION_UPDATED_AT="$(normalize_uint "${REMEDIATION_UPDATED_AT_RAW:-}" || true)"
+    if [[ -z "${REMEDIATION_UPDATED_AT}" ]]; then
+      REMEDIATION_UPDATED_AT="$(date +%s)"
+    fi
+
+    log "Applying remediation on stale heartbeat feed ${SEPOLIA_STALE_HEARTBEAT_FEED} with updatedAt=${REMEDIATION_UPDATED_AT}."
+    REMEDIATION_SEND_OUTPUT="$(
+      cast send "${SEPOLIA_STALE_HEARTBEAT_FEED}" "setUpdatedAt(uint256)" "${REMEDIATION_UPDATED_AT}" \
+        --rpc-url "${TESTNET_RPC_URL}" \
+        --private-key "${TESTNET_PRIVATE_KEY}" 2>&1
+    )"
+    REMEDIATION_TX_HASH="$(echo "${REMEDIATION_SEND_OUTPUT}" | grep -Eo '0x[0-9a-fA-F]{64}' | head -n 1 || true)"
+    if [[ -z "${REMEDIATION_TX_HASH}" ]]; then
+      echo "Failed to parse remediation tx hash." >&2
+      echo "${REMEDIATION_SEND_OUTPUT}" >&2
+      exit 1
+    fi
+
+    log "Running CRE workflow phase 2 after remediation."
+    cre -R "${ROOT_DIR}/cre" -e "${CRE_RUNTIME_ENV_FILE}" -T production-settings workflow simulate ./oracle-hygiene-scan \
+      --broadcast \
+      --non-interactive \
+      --trigger-index 0 | tee "$CRE_LOG_FILE_AFTER"
+
+    mapfile -t TX_HASHES_AFTER < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "$CRE_LOG_FILE_AFTER" | sed 's/txHash=//' | awk '!seen[$0]++')
+    if [[ "${#TX_HASHES_AFTER[@]}" -eq 0 ]]; then
+      echo "No submission tx hashes found in post-remediation CRE output." >&2
+      exit 1
+    fi
+    mapfile -t TX_HASHES < <(printf '%s\n' "${TX_HASHES[@]}" "${TX_HASHES_AFTER[@]}" | awk 'NF && !seen[$0]++')
+
+    HEARTBEAT_OK_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_OK' "$CRE_LOG_FILE_AFTER" || true)"
+    HEARTBEAT_EXCEEDED_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_EXCEEDED' "$CRE_LOG_FILE_AFTER" || true)"
+    PHASE2_COMPLIANT_COUNT="$(extract_status_summary_value "$CRE_LOG_FILE_AFTER" compliant || true)"
+    PHASE2_NON_COMPLIANT_COUNT="$(extract_status_summary_value "$CRE_LOG_FILE_AFTER" nonCompliant || true)"
+    if [[ -z "${PHASE2_COMPLIANT_COUNT}" ]]; then
+      PHASE2_COMPLIANT_COUNT="$(extract_workflow_result_metric "$CRE_LOG_FILE_AFTER" compliant || true)"
+    fi
+    if [[ -z "${PHASE2_NON_COMPLIANT_COUNT}" ]]; then
+      PHASE2_NON_COMPLIANT_COUNT="$(extract_workflow_result_metric "$CRE_LOG_FILE_AFTER" nonCompliant || true)"
+    fi
+    if [[ -z "${PHASE2_COMPLIANT_COUNT}" || -z "${PHASE2_NON_COMPLIANT_COUNT}" ]]; then
+      echo "Missing phase-2 metrics in CRE output." >&2
+      exit 1
+    fi
+    PHASE2_TARGET2_NON_COMPLIANT_COUNT="$(extract_target_summary_value "$CRE_LOG_FILE_AFTER" 1 nonCompliant || true)"
+    if [[ -z "${PHASE2_TARGET2_NON_COMPLIANT_COUNT}" ]]; then
+      echo "Missing phase-2 target #2 non-compliant metric in CRE output." >&2
+      exit 1
+    fi
+    PHASE2_TARGET2_DEPRECATED_COUNT="$(extract_protocol_code_count "$CRE_LOG_FILE_AFTER" "$SEPOLIA_TARGET2_PROTOCOL" "DEPRECATED_FEED")"
+    if [[ "${PHASE2_TARGET2_DEPRECATED_COUNT}" -eq 0 ]]; then
+      echo "Expected target #2 to remain NON_COMPLIANT due to DEPRECATED_FEED after remediation." >&2
+      exit 1
+    fi
+    if [[ "${PHASE2_NON_COMPLIANT_COUNT}" -ge "${PHASE1_NON_COMPLIANT_COUNT}" ]]; then
+      echo "Post-remediation non-compliant count did not decrease." >&2
+      exit 1
+    fi
+    if [[ "${PHASE2_COMPLIANT_COUNT}" -le "${PHASE1_COMPLIANT_COUNT}" ]]; then
+      echo "Post-remediation compliant count did not increase." >&2
+      exit 1
+    fi
+    if [[ "${HEARTBEAT_EXCEEDED_COUNT_AFTER}" -ge "${HEARTBEAT_EXCEEDED_COUNT}" ]]; then
+      echo "Heartbeat exceeded findings did not decrease after remediation." >&2
+      exit 1
+    fi
+    if [[ "${PHASE2_TARGET2_NON_COMPLIANT_COUNT}" -eq 0 ]]; then
+      echo "Expected target #2 to remain non-compliant after target #1 remediation." >&2
+      exit 1
+    fi
+  fi
+
   disable_receiver_reporter_after_demo
 fi
 
 # shellcheck disable=SC1090
 source "$HANDOFF_FILE"
-IFS=',' read -r TARGET_A TARGET_B <<< "$SEPOLIA_PROTOCOL_TARGETS"
+readarray -t SEPOLIA_TARGET_LIST < <(echo "${SEPOLIA_PROTOCOL_TARGETS}" | tr ',' '\n' | sed '/^[[:space:]]*$/d')
 DASHBOARD_URL="http://${DASHBOARD_HOST}:${DASHBOARD_PORT}"
 SEPOLIA_START_BLOCK_EFFECTIVE="${ORACLE_REGISTRY_DEPLOY_BLOCK:-}"
 if [[ -z "${SEPOLIA_START_BLOCK_EFFECTIVE}" ]]; then
@@ -787,15 +1189,50 @@ echo "SEPOLIA_DEMO_DONE=true"
 echo "ORACLE_REGISTRY_ADDRESS=${ORACLE_REGISTRY_ADDRESS:-}"
 echo "ORACLE_REGISTRY_RECEIVER=${ORACLE_REGISTRY_RECEIVER:-}"
 echo "SEPOLIA_PROTOCOL_TARGETS=${SEPOLIA_PROTOCOL_TARGETS}"
-if [[ -n "$TARGET_A" ]]; then
-  echo "DASHBOARD_SHARE_LINK_A=${DASHBOARD_URL}/?network=sepolia&protocol=${TARGET_A}"
-fi
-if [[ -n "$TARGET_B" ]]; then
-  echo "DASHBOARD_SHARE_LINK_B=${DASHBOARD_URL}/?network=sepolia&protocol=${TARGET_B}"
-fi
+echo "STALE_HEARTBEAT_FEED=${SEPOLIA_STALE_HEARTBEAT_FEED}"
+echo "HEALTHY_HEARTBEAT_FEED=${SEPOLIA_HEALTHY_HEARTBEAT_FEED}"
+echo "HEARTBEAT_SECONDS=${SEPOLIA_HEARTBEAT_SECONDS}"
+for i in "${!SEPOLIA_TARGET_LIST[@]}"; do
+  target="${SEPOLIA_TARGET_LIST[$i]}"
+  if [[ -n "${target}" ]]; then
+    suffix="$((i + 1))"
+    echo "DASHBOARD_SHARE_LINK_${suffix}=${DASHBOARD_URL}/?network=sepolia&protocol=${target}"
+  fi
+done
 if [[ -n "$CRE_SMOKE_TX_HASH" ]]; then
   echo "CRE_SMOKE_TX_HASH=${CRE_SMOKE_TX_HASH}"
   echo "CRE_SMOKE_TX_URL=${EXPLORER_TX_BASE_URL}${CRE_SMOKE_TX_HASH}"
+fi
+if [[ -n "${HEALTHY_FEED_SYNC_TX_HASH}" ]]; then
+  echo "HEALTHY_FEED_SYNC_TX_HASH=${HEALTHY_FEED_SYNC_TX_HASH}"
+fi
+if [[ -n "${STALE_FEED_PRIME_TX_HASH}" ]]; then
+  echo "STALE_FEED_PRIME_TX_HASH=${STALE_FEED_PRIME_TX_HASH}"
+fi
+if is_truthy "$DEMO_RUN_CRE"; then
+  echo "HEARTBEAT_OK_COUNT=${HEARTBEAT_OK_COUNT}"
+  echo "HEARTBEAT_EXCEEDED_COUNT=${HEARTBEAT_EXCEEDED_COUNT}"
+  echo "HEARTBEAT_SOURCE_COUNT=${HEARTBEAT_SOURCE_COUNT}"
+  echo "PHASE1_COMPLIANT_COUNT=${PHASE1_COMPLIANT_COUNT}"
+  echo "PHASE1_NON_COMPLIANT_COUNT=${PHASE1_NON_COMPLIANT_COUNT}"
+  echo "PHASE1_TARGET2_NON_COMPLIANT_COUNT=${PHASE1_TARGET2_NON_COMPLIANT_COUNT}"
+  echo "PHASE1_TARGET2_DEPRECATED_COUNT=${PHASE1_TARGET2_DEPRECATED_COUNT}"
+  if is_truthy "$DEMO_RUN_REMEDIATION_REPLAY"; then
+    echo "REMEDIATION_REPLAY=true"
+    echo "REMEDIATION_TX_HASH=${REMEDIATION_TX_HASH}"
+    echo "PHASE2_COMPLIANT_COUNT=${PHASE2_COMPLIANT_COUNT}"
+    echo "PHASE2_NON_COMPLIANT_COUNT=${PHASE2_NON_COMPLIANT_COUNT}"
+    echo "PHASE2_TARGET2_NON_COMPLIANT_COUNT=${PHASE2_TARGET2_NON_COMPLIANT_COUNT}"
+    echo "PHASE2_TARGET2_DEPRECATED_COUNT=${PHASE2_TARGET2_DEPRECATED_COUNT}"
+    echo "HEARTBEAT_OK_COUNT_AFTER=${HEARTBEAT_OK_COUNT_AFTER}"
+    echo "HEARTBEAT_EXCEEDED_COUNT_AFTER=${HEARTBEAT_EXCEEDED_COUNT_AFTER}"
+    echo "REMEDIATION_STATUS_DELTA=NON_COMPLIANT:${PHASE1_NON_COMPLIANT_COUNT}->${PHASE2_NON_COMPLIANT_COUNT};COMPLIANT:${PHASE1_COMPLIANT_COUNT}->${PHASE2_COMPLIANT_COUNT}"
+  else
+    echo "REMEDIATION_REPLAY=false"
+  fi
+  for tx_hash in "${TX_HASHES[@]}"; do
+    echo "TX_HASH=${tx_hash}"
+  done
 fi
 if [[ -n "${DEMO_RECEIVER_REPORTER_ENABLE_TX_HASH}" ]]; then
   echo "RECEIVER_REPORTER_TEMP_ENABLE_TX_HASH=${DEMO_RECEIVER_REPORTER_ENABLE_TX_HASH}"
@@ -812,4 +1249,4 @@ if is_truthy "$DEMO_RUN_INCIDENT_TRIGGER"; then
   fi
 fi
 echo "DASHBOARD_URL=${DASHBOARD_URL}"
-echo "NEXT_STEPS=Open DASHBOARD_SHARE_LINK_A or DASHBOARD_SHARE_LINK_B and click Load reports"
+echo "NEXT_STEPS=Open DASHBOARD_SHARE_LINK_1..N and click Load reports"

@@ -164,24 +164,6 @@ export const isChainlinkAggregator = async (
 	publicClient: AggregatorReadClient,
 	candidateAddress: Address,
 ): Promise<VerificationResult | SuccessfulVerificationResult> => {
-	const decimalsResult = await runReadContractWithRetry(publicClient, candidateAddress, 'decimals')
-	if (!decimalsResult.ok) {
-		return decimalsResult
-	}
-
-	const decimalsValue = toNumber(decimalsResult.value)
-	if (
-		decimalsValue === undefined ||
-		!Number.isInteger(decimalsValue) ||
-		decimalsValue < 0 ||
-		decimalsValue > 36
-	) {
-		return {
-			ok: false,
-			reason: `Unexpected decimals: ${String(decimalsResult.value)}`,
-		}
-	}
-
 	const latestRoundDataResult = await runReadContractWithRetry(
 		publicClient,
 		candidateAddress,

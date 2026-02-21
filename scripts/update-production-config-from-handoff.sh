@@ -6,6 +6,7 @@ HANDOFF_FILE="${HANDOFF_FILE:-${ROOT_DIR}/deployments/sepolia-handoff.env}"
 CONFIG_FILE="${CONFIG_FILE:-${ROOT_DIR}/cre/oracle-hygiene-scan/config.production.json}"
 SEPOLIA_PROTOCOL_TARGETS="${SEPOLIA_PROTOCOL_TARGETS:-}"
 SEPOLIA_ADAPTER_TYPE="${SEPOLIA_ADAPTER_TYPE:-abi-getter}"
+SEPOLIA_PROTOCOL_ADAPTERS="${SEPOLIA_PROTOCOL_ADAPTERS:-}"
 
 if [[ ! -f "$HANDOFF_FILE" ]]; then
   echo "Missing handoff file: ${HANDOFF_FILE}" >&2
@@ -26,9 +27,9 @@ if [[ -z "$SEPOLIA_PROTOCOL_TARGETS" ]]; then
   exit 1
 fi
 
-node - "$CONFIG_FILE" "$ORACLE_REGISTRY_RECEIVER" "${ORACLE_REGISTRY_ADDRESS:-}" "$SEPOLIA_PROTOCOL_TARGETS" "$SEPOLIA_ADAPTER_TYPE" <<'NODE'
+node - "$CONFIG_FILE" "$ORACLE_REGISTRY_RECEIVER" "${ORACLE_REGISTRY_ADDRESS:-}" "$SEPOLIA_PROTOCOL_TARGETS" "$SEPOLIA_ADAPTER_TYPE" "$SEPOLIA_PROTOCOL_ADAPTERS" <<'NODE'
 const fs = require('fs')
-const [configPath, receiver, registry, targetsCsv, adapterType] = process.argv.slice(2)
+const [configPath, receiver, registry, targetsCsv, adapterType, protocolAdaptersCsv] = process.argv.slice(2)
 
 const isAddress = (value) => /^0x[a-fA-F0-9]{40}$/.test(value)
 
@@ -55,12 +56,25 @@ for (const target of rawTargets) {
   }
 }
 
-const adapter =
-  adapterType === 'static'
+const toAdapter = (value) =>
+  value === 'static'
     ? { type: 'static', feeds: [] }
-    : adapterType === 'protocol-demo'
+    : value === 'protocol-demo'
       ? { type: 'protocol', name: 'demo' }
       : { type: 'abi-getter' }
+
+const perTargetAdapters = protocolAdaptersCsv
+  ? protocolAdaptersCsv
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+  : []
+
+if (perTargetAdapters.length > 0 && perTargetAdapters.length !== rawTargets.length) {
+  throw new Error(
+    `SEPOLIA_PROTOCOL_ADAPTERS count (${perTargetAdapters.length}) does not match SEPOLIA_PROTOCOL_TARGETS count (${rawTargets.length})`,
+  )
+}
 
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
 config.evm = {
@@ -77,7 +91,7 @@ config.targets = rawTargets.map((protocolAddress, index) => ({
   chainId: 11155111,
   protocolAddress,
   label: `sepolia-target-${index + 1}`,
-  adapter,
+  adapter: toAdapter(perTargetAdapters[index] || adapterType),
 }))
 
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)

@@ -25,9 +25,11 @@ Produced by: `scripts/sepolia-deploy-demo-targets.sh`
 
 Contains:
 
-- compliant and non-compliant demo protocol addresses
-- feed addresses used by each demo protocol
+- mixed demo protocol address (one healthy heartbeat feed + one stale heartbeat feed)
+- deprecation-override protocol address (feed from `demoDeprecationOverrides.json`)
+- feed addresses used by each demo protocol (healthy + stale heartbeat fixtures + override feed)
+- heartbeat/remediation metadata (`DEMO_SEPOLIA_HEARTBEAT_SECONDS`, `DEMO_SEPOLIA_FEEDS_MUTABLE`)
 - deploy tx hashes and explorer URLs
-- prebuilt `SEPOLIA_PROTOCOL_TARGETS` value for config sync
+- prebuilt `SEPOLIA_PROTOCOL_TARGETS` + `SEPOLIA_PROTOCOL_ADAPTERS` values for config sync
 
 Do not store private keys in any file under this directory.
