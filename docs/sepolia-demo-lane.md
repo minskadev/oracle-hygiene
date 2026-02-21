@@ -16,7 +16,7 @@ This performs:
 - deterministic demo target deploy (`deployments/sepolia-demo-targets.env`)
 - production config sync (`cre/oracle-hygiene-scan/config.production.json`)
 - verification-first defaults (no target is set to `verifyFeeds=false` unless explicitly overridden)
-- one CRE broadcast run and smoke tx capture
+- phase-1 CRE broadcast with stale-heartbeat finding, onchain remediation (`setUpdatedAt`), then phase-2 replay verification
 
 Emergency-only fallback to disable feed verification for target #2:
 
@@ -52,9 +52,9 @@ If you do not already have Sepolia protocol targets, deploy deterministic demo t
 
 This writes `deployments/sepolia-demo-targets.env` with:
 
-- one `COMPLIANT` protocol target (recommended feed fixture)
-- one `NON_COMPLIANT` protocol target (deprecated feed fixture)
-- ready-to-use `SEPOLIA_PROTOCOL_TARGETS=...` output
+- one mixed protocol target (one compliant feed + one non-compliant stale-heartbeat feed)
+- one `NON_COMPLIANT` protocol target (deprecation override feed from `demoDeprecationOverrides.json`)
+- ready-to-use `SEPOLIA_PROTOCOL_TARGETS=...` and `SEPOLIA_PROTOCOL_ADAPTERS=...` output
 
 ## Prerequisites
 
@@ -127,6 +127,7 @@ Or use the helper script:
 
 ```bash
 SEPOLIA_PROTOCOL_TARGETS="0xTARGET_A,0xTARGET_B" \
+SEPOLIA_PROTOCOL_ADAPTERS="protocol-demo,abi-getter" \
 ./scripts/update-production-config-from-handoff.sh
 ```
 

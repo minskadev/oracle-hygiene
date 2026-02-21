@@ -65,6 +65,17 @@ One-command path:
 ```
 
 Default behavior is verification-first: all configured targets keep `verifyFeeds` enabled.
+The script now runs a two-phase heartbeat demo by default:
+- phase 1 includes a deterministic `HEARTBEAT_EXCEEDED` finding on the stale demo feed
+- remediation updates stale feed `updatedAt` onchain
+- phase 2 rerun verifies `HEARTBEAT_EXCEEDED_COUNT_AFTER=0`
+
+Disable the remediation replay only if needed:
+
+```bash
+DEMO_RUN_REMEDIATION_REPLAY=false ./scripts/demo-sepolia.sh
+```
+
 Emergency-only fallback for target #2:
 
 ```bash
@@ -83,16 +94,17 @@ SEPOLIA_PROTOCOL_TARGETS="0xYOUR_SEPOLIA_PROTOCOL" \
 ./scripts/update-production-config-from-handoff.sh
 ```
 
-If you need deterministic Sepolia demo targets (one compliant + one non-compliant), run:
+If you need deterministic Sepolia demo targets (mixed compliant/non-compliant + non-compliant heartbeat), run:
 
 ```bash
 ./scripts/sepolia-deploy-demo-targets.sh
 ```
 
-Then use the emitted `SEPOLIA_PROTOCOL_TARGETS=...` value with:
+Then use the emitted `SEPOLIA_PROTOCOL_TARGETS=...` and `SEPOLIA_PROTOCOL_ADAPTERS=...` values with:
 
 ```bash
 SEPOLIA_PROTOCOL_TARGETS="0xTARGET_A,0xTARGET_B" \
+SEPOLIA_PROTOCOL_ADAPTERS="protocol-demo,abi-getter" \
 ./scripts/update-production-config-from-handoff.sh
 ```
 
