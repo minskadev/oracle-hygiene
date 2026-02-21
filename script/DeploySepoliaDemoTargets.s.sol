@@ -23,9 +23,15 @@ contract DeploySepoliaDemoTargets is Script {
 
     function run()
         external
-        returns (DemoLendingProtocol compliantProtocol, DemoLendingProtocol nonCompliantProtocol, DemoMultiFeedProtocol mixedProtocol)
+        returns (
+            DemoLendingProtocol compliantProtocol,
+            DemoLendingProtocol nonCompliantProtocol,
+            DemoMultiFeedProtocol mixedProtocol
+        )
     {
-        if (block.chainid != SEPOLIA_CHAIN_ID) revert UnsupportedChain(block.chainid);
+        if (block.chainid != SEPOLIA_CHAIN_ID) {
+            revert UnsupportedChain(block.chainid);
+        }
 
         uint256 deployerPrivateKey = vm.envUint("TESTNET_PRIVATE_KEY");
         bool deployFeeds = vm.envOr("SEPOLIA_DEPLOY_FEEDS", true);
@@ -45,15 +51,11 @@ contract DeploySepoliaDemoTargets is Script {
         vm.startBroadcast(deployerPrivateKey);
         if (deployFeeds) {
             mixedNonCompliantFeed = address(
-                new DemoMockV3Aggregator(
-                    DEFAULT_DECIMALS, DEFAULT_STALE_ANSWER, _resolveUpdatedAt(staleAgeSeconds)
-                )
+                new DemoMockV3Aggregator(DEFAULT_DECIMALS, DEFAULT_STALE_ANSWER, _resolveUpdatedAt(staleAgeSeconds))
             );
             nonCompliantFeed = deprecatedOverrideFeed;
             compliantFeed = address(
-                new DemoMockV3Aggregator(
-                DEFAULT_DECIMALS, DEFAULT_HEALTHY_ANSWER, _resolveUpdatedAt(healthyAgeSeconds)
-                )
+                new DemoMockV3Aggregator(DEFAULT_DECIMALS, DEFAULT_HEALTHY_ANSWER, _resolveUpdatedAt(healthyAgeSeconds))
             );
         } else {
             compliantFeed = vm.envOr("SEPOLIA_COMPLIANT_FEED", address(0));
