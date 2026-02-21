@@ -33,7 +33,6 @@ DEMO_RECEIVER_REPORTER_TEMP_ENABLED="false"
 DEMO_RECEIVER_REPORTER_ENABLE_TX_HASH=""
 DEMO_RECEIVER_REPORTER_DISABLE_TX_HASH=""
 DEMO_RECEIVER_REPORTER_OWNER_PRIVATE_KEY=""
-DEMO_GITHUB_TOKEN_INJECTED="false"
 
 EXPLORER_TX_BASE_URL="https://sepolia.etherscan.io/tx/"
 ORACLE_STATUS_UPDATED_TOPIC0="0x701dc46bd5b2c585b3fc6007e2d6d90d11df820d156491dd6f480c96440233cc"
@@ -51,9 +50,6 @@ log() {
 
 cleanup() {
   disable_receiver_reporter_after_demo
-  if [[ "${DEMO_GITHUB_TOKEN_INJECTED}" == "true" ]]; then
-    strip_github_token_from_config "${CONFIG_FILE}" || true
-  fi
   if [[ -n "${CRE_RUNTIME_ENV_FILE}" && -f "${CRE_RUNTIME_ENV_FILE}" ]]; then
     rm -f "${CRE_RUNTIME_ENV_FILE}" || true
   fi
@@ -380,55 +376,12 @@ disable_receiver_reporter_after_demo() {
   DEMO_RECEIVER_REPORTER_TEMP_ENABLED="false"
 }
 
-strip_github_token_from_config() {
-  local config_file="$1"
-  if [[ ! -f "${config_file}" ]]; then
-    return 0
-  fi
-  if ! command -v node >/dev/null 2>&1; then
-    return 0
-  fi
-
-  node - "${config_file}" <<'NODE'
-const fs = require('fs')
-const [configPath] = process.argv.slice(2)
-
-if (!configPath || !fs.existsSync(configPath)) {
-  process.exit(0)
-}
-
-const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
-const github =
-  config?.notifications && typeof config.notifications === 'object' &&
-  config.notifications.github && typeof config.notifications.github === 'object'
-    ? config.notifications.github
-    : undefined
-
-if (!github) {
-  process.exit(0)
-}
-
-delete github.token
-if (Array.isArray(github.routes)) {
-  for (const route of github.routes) {
-    if (route && typeof route === 'object') {
-      delete route.token
-    }
-  }
-}
-
-fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
-NODE
-}
-
 apply_github_notifications_config() {
   local config_file="$1"
   local env_file="${2:-}"
   local fallback_env_file="${3:-}"
 
-  local apply_output
-  apply_output="$(
-    node - "$config_file" "$env_file" "$fallback_env_file" <<'NODE'
+  node - "$config_file" "$env_file" "$fallback_env_file" <<'NODE'
 const fs = require('fs')
 const [configPath, envPath, fallbackEnvPath] = process.argv.slice(2)
 
@@ -446,9 +399,9 @@ const parseCsv = (value) => {
   return items.length > 0 ? items : undefined
 }
 
-const stripTokenField = (value) => {
+const stripGitHubAuthFields = (value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
-  const { token: _token, ...rest } = value
+  const { token: _token, tokenSecretId: _tokenSecretId, tokenSecretNamespace: _tokenSecretNamespace, ...rest } = value
   return rest
 }
 
@@ -480,25 +433,22 @@ const readVar = (key) => process.env[key] ?? envFromFile[key] ?? envFromFallback
 const repo = readVar('ORACLE_HYGIENE_GITHUB_REPO')
 const enabled = toBool(readVar('ORACLE_HYGIENE_GITHUB_ENABLED'))
 const routesRaw = readVar('ORACLE_HYGIENE_GITHUB_ROUTES_JSON')
-const tokenValue = readVar('ORACLE_HYGIENE_GITHUB_TOKEN') || readVar('GITHUB_TOKEN')
-
-if (!repo && !routesRaw && enabled !== true && !tokenValue) {
+if (!repo && !routesRaw && enabled !== true) {
   process.exit(0)
 }
 
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
 const existingGitHubRaw =
   config.notifications && typeof config.notifications === 'object' ? config.notifications.github || {} : {}
-const existingGitHub = stripTokenField(existingGitHubRaw)
+const existingGitHub = stripGitHubAuthFields(existingGitHubRaw)
 const existingRoutes = Array.isArray(existingGitHubRaw.routes)
-  ? existingGitHubRaw.routes.map(stripTokenField)
+  ? existingGitHubRaw.routes.map(stripGitHubAuthFields)
   : undefined
 const github = {
   ...existingGitHub,
   ...(existingRoutes ? { routes: existingRoutes } : {}),
   ...(enabled !== undefined ? { enabled } : {}),
   ...(repo ? { repository: repo } : {}),
-  ...(tokenValue ? { token: tokenValue } : {}),
   ...(parseCsv(readVar('ORACLE_HYGIENE_GITHUB_LABELS'))
     ? { labels: parseCsv(readVar('ORACLE_HYGIENE_GITHUB_LABELS')) }
     : {}),
@@ -517,7 +467,7 @@ if (routesRaw) {
   try {
     const parsed = JSON.parse(routesRaw)
     if (Array.isArray(parsed)) {
-      github.routes = parsed.map(stripTokenField)
+      github.routes = parsed.map(stripGitHubAuthFields)
     }
   } catch {
     // ignore invalid route JSON
@@ -530,13 +480,7 @@ if (!config.notifications || typeof config.notifications !== 'object') {
 config.notifications.github = github
 
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
-process.stdout.write(`TOKEN_INJECTED=${tokenValue ? 'true' : 'false'}\n`)
 NODE
-  )"
-
-  if [[ "${apply_output}" == *"TOKEN_INJECTED=true"* ]]; then
-    DEMO_GITHUB_TOKEN_INJECTED="true"
-  fi
 }
 
 apply_feed_status_config() {
@@ -839,8 +783,13 @@ if is_truthy "$DEMO_RUN_CRE"; then
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_LABELS"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ASSIGNEE"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_COMMENT_ON_REPEAT"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID"
+  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "GITHUB_TOKEN"
+  if [[ -z "${ORACLE_HYGIENE_GITHUB_TOKEN:-}" && -n "${GITHUB_TOKEN:-}" ]]; then
+    upsert_env_var "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN" "$GITHUB_TOKEN"
+  fi
 
   # Ensure workflow code that reads process.env can resolve GitHub notifier settings.
   # shellcheck disable=SC1090

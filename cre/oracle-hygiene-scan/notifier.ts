@@ -15,8 +15,8 @@ export const NON_COMPLIANT_STATUS_CODE = 2
 
 const ORACLE_STATUS_UPDATED_EVENT_NAME = 'OracleStatusUpdated'
 const GITHUB_API_BASE_URL = 'https://api.github.com'
-const GITHUB_SECRET_NAMESPACE_DEFAULT = 'secretsNames'
 const DEFAULT_ISSUE_TITLE_PREFIX = '[Oracle Hygiene]'
+const DEFAULT_GITHUB_TOKEN_SECRET_ID = 'GITHUB_INCIDENT_TOKEN'
 
 const TESTNET_EXPLORER_TX_BASE_URLS: Record<string, string> = {
 	'11155111': 'https://sepolia.etherscan.io/tx/',
@@ -315,21 +315,28 @@ const resolveGitHubConfig = <C>(
 		readEnv('ORACLE_HYGIENE_GITHUB_TOKEN') ||
 		readEnv('GITHUB_TOKEN')
 	const tokenSecretId =
-		route?.tokenSecretId || config?.tokenSecretId || readEnv('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID')
+		route?.tokenSecretId ||
+		config?.tokenSecretId ||
+		readEnv('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID') ||
+		DEFAULT_GITHUB_TOKEN_SECRET_ID
 	const tokenSecretNamespace =
 		route?.tokenSecretNamespace ||
 		config?.tokenSecretNamespace ||
-		readEnv('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE') ||
-		GITHUB_SECRET_NAMESPACE_DEFAULT
+		readEnv('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE')
 
 	let token = rawToken
 	if (!token && tokenSecretId) {
 		try {
+			const secretRequest = tokenSecretNamespace
+				? {
+						id: tokenSecretId,
+						namespace: tokenSecretNamespace,
+					}
+				: {
+						id: tokenSecretId,
+					}
 			token = runtime
-				.getSecret({
-					id: tokenSecretId,
-					namespace: tokenSecretNamespace,
-				})
+				.getSecret(secretRequest)
 				.result().value
 		} catch (error) {
 			runtime.log(
