@@ -33,6 +33,7 @@ DEMO_RECEIVER_REPORTER_TEMP_ENABLED="false"
 DEMO_RECEIVER_REPORTER_ENABLE_TX_HASH=""
 DEMO_RECEIVER_REPORTER_DISABLE_TX_HASH=""
 DEMO_RECEIVER_REPORTER_OWNER_PRIVATE_KEY=""
+DEMO_GITHUB_TOKEN_INJECTED="false"
 
 EXPLORER_TX_BASE_URL="https://sepolia.etherscan.io/tx/"
 ORACLE_STATUS_UPDATED_TOPIC0="0x701dc46bd5b2c585b3fc6007e2d6d90d11df820d156491dd6f480c96440233cc"
@@ -50,6 +51,9 @@ log() {
 
 cleanup() {
   disable_receiver_reporter_after_demo
+  if [[ "${DEMO_GITHUB_TOKEN_INJECTED}" == "true" ]]; then
+    strip_github_token_from_config "${CONFIG_FILE}" || true
+  fi
   if [[ -n "${CRE_RUNTIME_ENV_FILE}" && -f "${CRE_RUNTIME_ENV_FILE}" ]]; then
     rm -f "${CRE_RUNTIME_ENV_FILE}" || true
   fi
@@ -115,6 +119,41 @@ require_env() {
     echo "Missing required environment variable: ${name}" >&2
     exit 1
   fi
+}
+
+load_env_file_defaults() {
+  local file="$1"
+  if [[ ! -f "${file}" ]]; then
+    return 0
+  fi
+
+  local -A preserved_values=()
+  local -A seen_keys=()
+  local raw_line key
+  while IFS= read -r raw_line; do
+    if [[ "${raw_line}" =~ ^[[:space:]]*# ]]; then
+      continue
+    fi
+    if [[ "${raw_line}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+      key="${BASH_REMATCH[2]}"
+      if [[ -n "${seen_keys[${key}]:-}" ]]; then
+        continue
+      fi
+      seen_keys["${key}"]=1
+      if [[ -n "${!key:-}" ]]; then
+        preserved_values["${key}"]="${!key}"
+      fi
+    fi
+  done < "${file}"
+
+  # shellcheck disable=SC1090
+  set -a
+  source "${file}"
+  set +a
+
+  for key in "${!preserved_values[@]}"; do
+    export "${key}=${preserved_values[${key}]}"
+  done
 }
 
 upsert_env_var() {
@@ -341,13 +380,57 @@ disable_receiver_reporter_after_demo() {
   DEMO_RECEIVER_REPORTER_TEMP_ENABLED="false"
 }
 
+strip_github_token_from_config() {
+  local config_file="$1"
+  if [[ ! -f "${config_file}" ]]; then
+    return 0
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    return 0
+  fi
+
+  node - "${config_file}" <<'NODE'
+const fs = require('fs')
+const [configPath] = process.argv.slice(2)
+
+if (!configPath || !fs.existsSync(configPath)) {
+  process.exit(0)
+}
+
+const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+const github =
+  config?.notifications && typeof config.notifications === 'object' &&
+  config.notifications.github && typeof config.notifications.github === 'object'
+    ? config.notifications.github
+    : undefined
+
+if (!github) {
+  process.exit(0)
+}
+
+delete github.token
+if (Array.isArray(github.routes)) {
+  for (const route of github.routes) {
+    if (route && typeof route === 'object') {
+      delete route.token
+    }
+  }
+}
+
+fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
+NODE
+}
+
 apply_github_notifications_config() {
   local config_file="$1"
   local env_file="${2:-}"
+  local fallback_env_file="${3:-}"
 
-  node - "$config_file" "$env_file" <<'NODE'
+  local apply_output
+  apply_output="$(
+    node - "$config_file" "$env_file" "$fallback_env_file" <<'NODE'
 const fs = require('fs')
-const [configPath, envPath] = process.argv.slice(2)
+const [configPath, envPath, fallbackEnvPath] = process.argv.slice(2)
 
 const toBool = (value) => {
   if (typeof value !== 'string') return undefined
@@ -391,15 +474,15 @@ const parseDotEnv = (filePath) => {
 }
 
 const envFromFile = parseDotEnv(envPath)
-const readVar = (key) => process.env[key] ?? envFromFile[key]
+const envFromFallbackFile = parseDotEnv(fallbackEnvPath)
+const readVar = (key) => process.env[key] ?? envFromFile[key] ?? envFromFallbackFile[key]
 
 const repo = readVar('ORACLE_HYGIENE_GITHUB_REPO')
 const enabled = toBool(readVar('ORACLE_HYGIENE_GITHUB_ENABLED'))
 const routesRaw = readVar('ORACLE_HYGIENE_GITHUB_ROUTES_JSON')
-const tokenSecretId = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID')
-const tokenSecretNamespace = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE')
+const tokenValue = readVar('ORACLE_HYGIENE_GITHUB_TOKEN') || readVar('GITHUB_TOKEN')
 
-if (!repo && !routesRaw && enabled !== true) {
+if (!repo && !routesRaw && enabled !== true && !tokenValue) {
   process.exit(0)
 }
 
@@ -415,6 +498,7 @@ const github = {
   ...(existingRoutes ? { routes: existingRoutes } : {}),
   ...(enabled !== undefined ? { enabled } : {}),
   ...(repo ? { repository: repo } : {}),
+  ...(tokenValue ? { token: tokenValue } : {}),
   ...(parseCsv(readVar('ORACLE_HYGIENE_GITHUB_LABELS'))
     ? { labels: parseCsv(readVar('ORACLE_HYGIENE_GITHUB_LABELS')) }
     : {}),
@@ -427,8 +511,6 @@ const github = {
   ...(readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX')
     ? { issueTitlePrefix: readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX') }
     : {}),
-  ...(tokenSecretId ? { tokenSecretId } : {}),
-  ...(tokenSecretNamespace ? { tokenSecretNamespace } : {}),
 }
 
 if (routesRaw) {
@@ -448,7 +530,13 @@ if (!config.notifications || typeof config.notifications !== 'object') {
 config.notifications.github = github
 
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
+process.stdout.write(`TOKEN_INJECTED=${tokenValue ? 'true' : 'false'}\n`)
 NODE
+  )"
+
+  if [[ "${apply_output}" == *"TOKEN_INJECTED=true"* ]]; then
+    DEMO_GITHUB_TOKEN_INJECTED="true"
+  fi
 }
 
 apply_feed_status_config() {
@@ -731,12 +819,7 @@ if is_truthy "$DEMO_START_DASHBOARD"; then
   require_cmd npm
 fi
 
-if [[ (-z "${TESTNET_RPC_URL:-}" || -z "${TESTNET_PRIVATE_KEY:-}") && -f "$ENV_FILE" ]]; then
-  # shellcheck disable=SC1090
-  set -a
-  source "$ENV_FILE"
-  set +a
-fi
+load_env_file_defaults "$ENV_FILE"
 
 require_env TESTNET_RPC_URL
 require_env TESTNET_PRIVATE_KEY
@@ -756,8 +839,6 @@ if is_truthy "$DEMO_RUN_CRE"; then
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_LABELS"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ASSIGNEE"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_COMMENT_ON_REPEAT"
-  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID"
-  append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "GITHUB_TOKEN"
 
@@ -825,7 +906,7 @@ if (Array.isArray(config.targets) && config.targets.length >= 2) {
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
 NODE
 fi
-apply_github_notifications_config "$CONFIG_FILE" "${CRE_RUNTIME_ENV_FILE:-${CRE_ENV_FILE}}"
+apply_github_notifications_config "$CONFIG_FILE" "${CRE_RUNTIME_ENV_FILE:-${CRE_ENV_FILE}}" "${ROOT_DIR}/cre/.env"
 apply_feed_status_config "$CONFIG_FILE" "$DEMO_DEPRECATION_OVERRIDES_ENABLED"
 
 if [[ ! -f "$HANDOFF_FILE" ]]; then
