@@ -779,6 +779,9 @@ if is_truthy "${DEMO_UPDATE_DASHBOARD_ENV}"; then
 fi
 
 HEALTHY_FEED_SYNC_TX_HASH=""
+TX_HASHES=()
+TX_HASHES_PHASE1=()
+TX_HASHES_PHASE2=()
 HEALTHY_FEED_SYNC_TS="$(date +%s)"
 log "Syncing healthy heartbeat feed freshness with updatedAt=${HEALTHY_FEED_SYNC_TS}."
 HEALTHY_FEED_SYNC_SEND_OUTPUT="$(
@@ -800,6 +803,7 @@ cre -R "${ROOT_DIR}/cre" -e "${CRE_ENV_FILE}" -T staging-settings workflow simul
   --trigger-index 0 | tee "${CRE_OUTPUT_FILE}"
 
 mapfile -t TX_HASHES < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "${CRE_OUTPUT_FILE}" | sed 's/txHash=//' | awk '!seen[$0]++')
+TX_HASHES_PHASE1=("${TX_HASHES[@]}")
 if [[ "${#TX_HASHES[@]}" -eq 0 ]]; then
   echo "No submission tx hashes found in CRE output." >&2
   exit 1
@@ -901,13 +905,13 @@ if is_truthy "${DEMO_RUN_REMEDIATION_REPLAY}"; then
     --non-interactive \
     --trigger-index 0 | tee "${CRE_OUTPUT_FILE_AFTER}"
 
-  mapfile -t TX_HASHES_AFTER < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "${CRE_OUTPUT_FILE_AFTER}" | sed 's/txHash=//' | awk '!seen[$0]++')
-  if [[ "${#TX_HASHES_AFTER[@]}" -eq 0 ]]; then
+  mapfile -t TX_HASHES_PHASE2 < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "${CRE_OUTPUT_FILE_AFTER}" | sed 's/txHash=//' | awk '!seen[$0]++')
+  if [[ "${#TX_HASHES_PHASE2[@]}" -eq 0 ]]; then
     echo "No submission tx hashes found in post-remediation CRE output." >&2
     exit 1
   fi
 
-  mapfile -t TX_HASHES < <(printf '%s\n' "${TX_HASHES[@]}" "${TX_HASHES_AFTER[@]}" | awk 'NF && !seen[$0]++')
+  mapfile -t TX_HASHES < <(printf '%s\n' "${TX_HASHES_PHASE1[@]}" "${TX_HASHES_PHASE2[@]}" | awk 'NF && !seen[$0]++')
 
   HEARTBEAT_OK_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_OK' "${CRE_OUTPUT_FILE_AFTER}" || true)"
   HEARTBEAT_EXCEEDED_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_EXCEEDED' "${CRE_OUTPUT_FILE_AFTER}" || true)"
@@ -971,9 +975,20 @@ if is_truthy "${DEMO_RUN_REMEDIATION_REPLAY}"; then
 else
   echo "REMEDIATION_REPLAY=false"
 fi
-for tx_hash in "${TX_HASHES[@]}"; do
-  echo "TX_HASH=${tx_hash}"
-done
+echo "PHASE1_TX_HASH_COUNT=${#TX_HASHES_PHASE1[@]}"
+if [[ "${#TX_HASHES_PHASE1[@]}" -gt 0 ]]; then
+  echo "PHASE1_LAST_TX_HASH=${TX_HASHES_PHASE1[-1]}"
+fi
+if is_truthy "${DEMO_RUN_REMEDIATION_REPLAY}"; then
+  echo "PHASE2_TX_HASH_COUNT=${#TX_HASHES_PHASE2[@]}"
+  if [[ "${#TX_HASHES_PHASE2[@]}" -gt 0 ]]; then
+    echo "PHASE2_LAST_TX_HASH=${TX_HASHES_PHASE2[-1]}"
+  fi
+fi
+echo "TX_HASH_COUNT=${#TX_HASHES[@]}"
+if [[ "${#TX_HASHES[@]}" -gt 0 ]]; then
+  echo "TX_HASH=${TX_HASHES[-1]}"
+fi
 if is_truthy "${DEMO_RUN_INCIDENT_TRIGGER}"; then
   echo "INCIDENT_TRIGGER_EXECUTED=${INCIDENT_TRIGGER_EXECUTED}"
   echo "INCIDENT_TRIGGER_TX_HASH=${INCIDENT_TRIGGER_TX_HASH}"
