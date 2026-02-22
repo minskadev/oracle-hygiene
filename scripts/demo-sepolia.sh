@@ -974,11 +974,23 @@ if is_truthy "$DEMO_RUN_CRE"; then
     upsert_env_var "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN" "demo-placeholder-token"
   fi
 
+  CRE_RUNTIME_ENV_SOURCE_FILE="$CRE_RUNTIME_ENV_FILE"
+  CRE_RUNTIME_ENV_NORMALIZED_TMP=""
+  if grep -q $'\r' "$CRE_RUNTIME_ENV_FILE" 2>/dev/null; then
+    CRE_RUNTIME_ENV_NORMALIZED_TMP="$(mktemp /tmp/oracle-hygiene-cre-env-source.XXXXXX)"
+    tr -d '\r' < "$CRE_RUNTIME_ENV_FILE" > "$CRE_RUNTIME_ENV_NORMALIZED_TMP"
+    CRE_RUNTIME_ENV_SOURCE_FILE="$CRE_RUNTIME_ENV_NORMALIZED_TMP"
+  fi
+
   # Ensure workflow code that reads process.env can resolve GitHub notifier settings.
   # shellcheck disable=SC1090
   set -a
-  source "$CRE_RUNTIME_ENV_FILE"
+  source "$CRE_RUNTIME_ENV_SOURCE_FILE"
   set +a
+
+  if [[ -n "${CRE_RUNTIME_ENV_NORMALIZED_TMP}" ]]; then
+    rm -f "$CRE_RUNTIME_ENV_NORMALIZED_TMP" || true
+  fi
 fi
 
 if is_truthy "$DEMO_DEPLOY_INFRA"; then
