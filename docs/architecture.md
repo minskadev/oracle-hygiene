@@ -2,148 +2,152 @@
 
 ## Overview
 
-This project implements an oracle hygiene monitoring pipeline:
+`oracle-hygiene` is split into three planes:
 
-- off-chain discovery and classification in CRE
-- on-chain signaling in `OracleRegistry`
-- dashboard visibility from `OracleStatusUpdated` events
+- off-chain monitoring and reporting in CRE (`cre/oracle-hygiene-scan`)
+- on-chain state and event signaling in `OracleRegistry`
+- read-side visibility in the dashboard (`apps/dashboard`)
 
-The system is intentionally split so feed discovery/classification can evolve without frequent Solidity changes.
+This keeps fast-moving risk logic off-chain while preserving a stable on-chain status interface.
 
 ## Components
 
-### 1) CRE Scanner Workflow (`cre/oracle-hygiene-scan`)
+### 1) CRE workflow (`cre/oracle-hygiene-scan/main.ts`)
 
-Role: detect and normalize oracle hygiene risk per configured target.
+Role: discover feed usage, classify oracle hygiene status, and submit findings on a schedule.
 
-Inputs:
+Primary inputs:
 
 - workflow config (`config.staging.json` / `config.production.json`)
-- `targets[]` with `chainId`, `protocolAddress`, and adapter config
-- heartbeat metadata (`cre/data/feeds/heartbeats/<chainId>.json`)
-- demo deprecation overrides (`cre/data/feeds/demoDeprecationOverrides.json`)
+- `targets[]` (`chainId`, `protocolAddress`, adapter settings, optional per-target `verifyFeeds`)
+- heartbeat fixtures (`cre/data/feeds/heartbeats/<chainId>.json`)
+- deprecation data (live Chainlink page + optional demo override fixture)
 
-Pipeline:
+Cron pipeline:
 
-1. Discover candidate feeds from each target adapter.
-2. Optionally verify candidate is a Chainlink-style aggregator (`verifyFeeds` default `true`).
-3. Resolve feed status (`COMPLIANT` / `NON_COMPLIANT` / `UNKNOWN`) with reason code.
-4. Skip `UNKNOWN`.
-5. Optionally skip duplicate onchain state (idempotency read).
-6. Submit calldata payload (`reportCompliant` / `reportNonCompliant`) through CRE report flow.
+1. Discover `(protocol, feed)` pairs via `scanTargets`.
+2. Optionally verify candidates as Chainlink aggregators (`verifyFeeds`, default `true`).
+3. Classify status and reason.
+4. Skip `UNKNOWN` findings.
+5. Optionally skip unchanged on-chain state (idempotency read via `reports(...)`).
+6. Submit `reportCompliant` / `reportNonCompliant` through CRE `writeReport`.
 
 Supported adapters:
 
-- `static`: configured feed list
-- `abi-getter`: `priceFeed`, `oracle`, `feed`, `aggregator`, `chainlinkFeed`, `getPriceFeed`, plus optional `feedCount` + `feeds(index)`
-- `protocol` + `name: "demo"`: `getFeedCount`/`feedCount` and `getFeedAtIndex`/`feeds(index)`
+- `static`: explicit list of feed addresses
+- `abi-getter`: probe common getter names, then optional `feedCount` + `feeds(index)`
+- `protocol` with `name: "demo"`: probe demo protocol list interfaces
 
-Status source behavior:
+Classification precedence:
 
-- Chainlink deprecating-feeds match -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
-- demo deprecation override (when enabled) -> `NON_COMPLIANT` (`DEPRECATED_FEED`)
-- heartbeat exceeded -> `NON_COMPLIANT` (`HEARTBEAT_EXCEEDED`)
-- heartbeat within threshold -> `COMPLIANT` (`HEARTBEAT_OK`)
-- no match -> `UNKNOWN` (`FEED_NOT_FOUND`)
+1. invalid feed address -> `UNKNOWN` (`INVALID_FEED_ADDRESS`)
+2. live deprecating feed match -> `NON_COMPLIANT` (`DEPRECATED_FEED`, source `http_live`)
+3. demo override match (when enabled) -> `NON_COMPLIANT` (`DEPRECATED_FEED`, source `http_demo_override`)
+4. heartbeat freshness with observation -> `HEARTBEAT_EXCEEDED` or `HEARTBEAT_OK`
+5. no match -> `UNKNOWN` (`FEED_NOT_FOUND`)
 
-### 2) `OracleRegistry` (`src/OracleRegistry.sol`)
+### 2) Event-driven incident notifier (`cre/oracle-hygiene-scan/notifier.ts`)
 
-Role: canonical on-chain state and events for latest oracle hygiene findings.
+Role: optional automation for `NON_COMPLIANT` incidents.
 
-Core storage:
+- enabled when `evm.registryAddress` is configured (adds an EVM log trigger for `OracleStatusUpdated`)
+- ignores non-`NON_COMPLIANT` events
+- de-dupes at event level (`chainId:txHash:logIndex`) and incident level (`chainId:protocol:oracleRef:reasonCode`)
+- creates or updates GitHub issues (global config + optional per-protocol routes)
+
+### 3) `OracleRegistry` (`src/OracleRegistry.sol`)
+
+Role: canonical on-chain latest status per `(protocol, oracleRef)`.
+
+Storage:
 
 ```solidity
 mapping(address => mapping(bytes32 => Report)) public reports;
 ```
 
-`Report` fields:
-
-- `status` (`UNKNOWN` / `COMPLIANT` / `NON_COMPLIANT`)
-- `updatedAt`
-- `reporter`
-- `reason`
-
 Write API:
 
 ```solidity
-function reportCompliant(address protocol, bytes32 oracleRef) external;
-function reportNonCompliant(address protocol, bytes32 oracleRef, string calldata reason) external;
+reportCompliant(address protocol, bytes32 oracleRef)
+reportNonCompliant(address protocol, bytes32 oracleRef, string reason)
 ```
 
-Access control:
+Constraints and access:
 
-- owner-managed reporter allowlist via `setReporter` / `setReporters`
-- only allowlisted reporters may submit
+- only allowlisted reporters can write
+- owner manages reporter allowlist (`setReporter` / `setReporters`)
+- rejects zero `protocol`, zero `oracleRef`, and empty non-compliant reason
 
-Event surface:
+Events:
 
 ```solidity
-OracleCompliant(protocol, oracleRef, reporter)
-OracleNonCompliant(protocol, oracleRef, reporter, reason)
+OracleCompliant(...)
+OracleNonCompliant(...)
 OracleStatusUpdated(protocol, oracleRef, status, reporter, reason)
 ```
 
-### 3) `OracleRegistryReceiver` (`src/OracleRegistryReceiver.sol`)
+### 4) `OracleRegistryReceiver` (`src/OracleRegistryReceiver.sol`)
 
-Role: CRE receiver boundary for report forwarding.
+Role: CRE receiver boundary that forwards report payloads to `OracleRegistry`.
 
-- accepts `onReport(metadata, report)`
-- optionally restricts caller to immutable `TRUSTED_CALLER`
-- forwards raw report calldata to immutable `REGISTRY`
+- entrypoint: `onReport(metadata, report)`
+- optional caller gate with immutable `TRUSTED_CALLER`
+- immutable `REGISTRY` target; forwards calldata and bubbles revert data
 
-### 4) `MockCREForwarder` (`src/MockCREForwarder.sol`, local demo only)
+### 5) `MockCREForwarder` (`src/MockCREForwarder.sol`, local demo only)
 
-Role: bridge CRE simulator wrapped report format to receiver calls during Anvil demos.
+Role: local adapter for CRE simulator-style wrapped reports.
 
 - recognizes CRE simulator selector `0x11289565`
-- extracts payload selector and forwards to receiver
-- supports deterministic local demo path in `scripts/demo-local.sh`
+- extracts embedded registry payload selector
+- forwards `onReport(metadata, payload)` to the receiver
 
-### 5) Dashboard (`apps/dashboard`)
+### 6) Dashboard (`apps/dashboard`)
 
-Role: human-readable latest state per oracle reference.
+Role: query and present registry events per protocol.
 
-- reads `OracleStatusUpdated` events for a protocol
-- supports both legacy and extended event signatures
-- resolves address-like `oracleRef` values back into feed addresses when possible
+- supports latest-view and full-history view
+- parses both v1 and v2 `OracleStatusUpdated` signatures for compatibility
+- derives `feedAddress` when `oracleRef` encodes an address
+- falls back to block timestamp when event payload has no `updatedAt`
 
 ## Data Flow
 
+Status reporting path:
+
 ```text
-targets[] + adapters + metadata fixtures
+targets + adapters + metadata
         |
         v
-CRE workflow discovery (scanTargets)
+scanTargets -> optional verifier -> classifier
         |
         v
-optional aggregator verification (decimals/latestRoundData)
+skip UNKNOWN + optional idempotency read
         |
         v
-status classification + reason code
+CRE writeReport -> OracleRegistryReceiver.onReport
         |
         v
-(optional) idempotency read against OracleRegistry
-        |
-        v
-CRE writeReport -> OracleRegistryReceiver.onReport(...)
-        |
-        v
-OracleRegistry.reportCompliant/reportNonCompliant
-        |
-        v
-OracleStatusUpdated events
-        |
-        v
-Dashboard query + latest-row rendering
+OracleRegistry report* -> OracleStatusUpdated
+```
+
+Read / incident path:
+
+```text
+OracleStatusUpdated
+   |             |
+   |             +--> CRE log trigger (optional) -> incident dedupe -> GitHub issue create/comment
+   |
+   +--> Dashboard fetch (latest or history) -> status table + summary
 ```
 
 ## Design Choices
 
-- off-chain risk logic, on-chain minimal state transitions
-- explicit reason strings for auditable classification
-- idempotent submit path to avoid redundant writes
-- deterministic local demo stack for reproducibility
+- off-chain classification, on-chain status signaling
+- explicit reason codes for auditability and incident routing
+- idempotent submits to reduce redundant writes
+- optional event-driven incidents without changing on-chain contract interfaces
 
 ## Extensibility
 
-New checks can be added in the CRE layer (for example deviation thresholds, sequencer checks, source redundancy) while keeping the same on-chain interface and dashboard event contract.
+New checks and adapters can be added in CRE while keeping the same on-chain API (`reportCompliant` / `reportNonCompliant`) and event surface for consumers.

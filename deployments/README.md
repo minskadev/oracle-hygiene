@@ -14,7 +14,7 @@ Contains:
 - deploy tx hashes
 - explorer URLs
 - reporter allowlist verification status
-- optional CRE smoke submission tx hash
+- optional CRE smoke-run tx hash
 - generation timestamp
 
 ## Sepolia demo target file
