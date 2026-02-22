@@ -56,12 +56,26 @@ for (const target of rawTargets) {
   }
 }
 
-const toAdapter = (value) =>
-  value === 'static'
-    ? { type: 'static', feeds: [] }
-    : value === 'protocol-demo'
-      ? { type: 'protocol', name: 'demo' }
-      : { type: 'abi-getter' }
+const normalizeAdapter = (value) => String(value || '').trim().toLowerCase()
+
+const toAdapter = (value) => {
+  const normalized = normalizeAdapter(value)
+  if (normalized === 'protocol-demo') {
+    return { type: 'protocol', name: 'demo' }
+  }
+
+  if (normalized === 'abi-getter' || normalized.length === 0) {
+    return { type: 'abi-getter' }
+  }
+
+  if (normalized === 'static') {
+    throw new Error(
+      'Adapter type "static" is not supported by this sync script because it requires explicit feed lists. Use "abi-getter" or "protocol-demo", or edit config.production.json manually.',
+    )
+  }
+
+  throw new Error(`Unsupported adapter type: ${value}`)
+}
 
 const perTargetAdapters = protocolAdaptersCsv
   ? protocolAdaptersCsv
@@ -74,6 +88,11 @@ if (perTargetAdapters.length > 0 && perTargetAdapters.length !== rawTargets.leng
   throw new Error(
     `SEPOLIA_PROTOCOL_ADAPTERS count (${perTargetAdapters.length}) does not match SEPOLIA_PROTOCOL_TARGETS count (${rawTargets.length})`,
   )
+}
+
+toAdapter(adapterType)
+for (const adapter of perTargetAdapters) {
+  toAdapter(adapter)
 }
 
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))

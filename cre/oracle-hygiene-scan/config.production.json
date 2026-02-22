@@ -33,6 +33,6 @@
     }
   },
   "feedStatus": {
-    "demoDeprecationOverridesEnabled": true
+    "demoDeprecationOverridesEnabled": false
   }
 }
