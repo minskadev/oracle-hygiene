@@ -1,4 +1,4 @@
-import { OracleRegistry as OracleRegistryAbi } from "../../../../cre/contracts/abi/OracleRegistry";
+import { OracleRegistry as OracleRegistryAbi } from "./abi/OracleRegistry";
 import {
   Address,
   Hex,
