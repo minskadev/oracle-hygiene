@@ -195,6 +195,13 @@ normalize_uint() {
 extract_status_summary_value() {
   local file="$1"
   local key="$2"
+  local from_json
+  from_json="$(extract_workflow_result_json_value "${file}" status "${key}" || true)"
+  if [[ -n "${from_json}" ]]; then
+    echo "${from_json}"
+    return 0
+  fi
+
   local summary_line
   summary_line="$(grep 'statusSummary ' "${file}" | tail -n 1 || true)"
   if [[ -z "${summary_line}" ]]; then
@@ -215,6 +222,13 @@ extract_target_summary_value() {
   local file="$1"
   local target_index="$2"
   local key="$3"
+  local from_json
+  from_json="$(extract_workflow_result_json_value "${file}" target "${key}" "${target_index}" || true)"
+  if [[ -n "${from_json}" ]]; then
+    echo "${from_json}"
+    return 0
+  fi
+
   local target_line
   target_line="$(grep "targetIndex=${target_index} " "${file}" | tail -n 1 || true)"
   if [[ -z "${target_line}" ]]; then
@@ -222,6 +236,142 @@ extract_target_summary_value() {
   fi
 
   echo "${target_line}" | sed -nE "s/.*${key}=([0-9]+).*/\1/p"
+}
+
+extract_workflow_result_json_value() {
+  local file="$1"
+  local selector="$2"
+  local key="$3"
+  local target_index="${4:-}"
+  node - "${file}" "${selector}" "${key}" "${target_index}" <<'NODE'
+const fs = require('fs')
+
+const [filePath, selector, key, targetIndexRaw] = process.argv.slice(2)
+const text = fs.readFileSync(filePath, 'utf8')
+const lines = text.split(/\r?\n/)
+
+const tryParseJsonObject = (raw) => {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) {
+    return null
+  }
+
+  const attempts = [trimmed]
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    attempts.push(trimmed.slice(1, -1))
+  }
+
+  for (const attempt of attempts) {
+    try {
+      let parsed = JSON.parse(attempt)
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed)
+      }
+      if (parsed && typeof parsed === 'object') {
+        return parsed
+      }
+    } catch {
+      // best-effort parse across candidate formats
+    }
+  }
+
+  return null
+}
+
+const candidates = []
+for (let i = 0; i < lines.length; i += 1) {
+  const line = lines[i]
+  if (!line.includes('Workflow Simulation Result')) {
+    continue
+  }
+
+  const split = line.split('Workflow Simulation Result:')
+  if (split.length > 1 && split[1].trim().length > 0) {
+    candidates.push(split[1])
+  }
+
+  for (let j = i + 1; j < Math.min(lines.length, i + 8); j += 1) {
+    if (lines[j].trim().length > 0) {
+      candidates.push(lines[j])
+    }
+  }
+}
+
+let parsed = null
+for (const candidate of candidates) {
+  parsed = tryParseJsonObject(candidate)
+  if (parsed) {
+    break
+  }
+}
+
+if (!parsed) {
+  process.exit(1)
+}
+
+const asIntString = (value) => {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) {
+    return null
+  }
+  return String(Math.trunc(numeric))
+}
+
+if (selector === 'status') {
+  const compliant = Number(parsed.compliantCount)
+  const discovered = Number(parsed.discoveredCandidates)
+  const nonCompliant = Array.isArray(parsed.targetStats)
+    ? parsed.targetStats.reduce((sum, entry) => sum + Number(entry?.nonCompliantFeeds || 0), 0)
+    : Number(parsed.nonCompliantCount)
+
+  const metrics = {
+    compliant,
+    nonCompliant,
+    discovered,
+  }
+
+  const value = asIntString(metrics[key])
+  if (value === null) {
+    process.exit(1)
+  }
+  process.stdout.write(value)
+  process.exit(0)
+}
+
+if (selector === 'target') {
+  const targetIndex = Number(targetIndexRaw)
+  if (!Number.isInteger(targetIndex) || targetIndex < 0) {
+    process.exit(1)
+  }
+  if (!Array.isArray(parsed.targetStats) || targetIndex >= parsed.targetStats.length) {
+    process.exit(1)
+  }
+
+  const entry = parsed.targetStats[targetIndex] || {}
+  const metrics = {
+    discoveredCandidates: Number(entry.discoveredCandidates),
+    verifiedFeeds: Number(entry.verifiedFeeds),
+    skippedNonFeeds: Number(entry.skippedNonFeeds),
+    compliant: Number(entry.compliantFeeds),
+    unknown: Number(entry.unknownFeeds),
+    nonCompliant: Number(entry.nonCompliantFeeds),
+    skippedDuplicateReports: Number(entry.skippedDuplicateReports),
+    submitted: Array.isArray(entry.submittedTxHashes) ? entry.submittedTxHashes.length : Number.NaN,
+  }
+
+  const value = asIntString(metrics[key])
+  if (value === null) {
+    process.exit(1)
+  }
+  process.stdout.write(value)
+  process.exit(0)
+}
+
+process.exit(1)
+NODE
 }
 
 update_sepolia_heartbeat_fixture() {
