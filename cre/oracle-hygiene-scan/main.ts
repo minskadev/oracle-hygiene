@@ -171,6 +171,9 @@ const DEFAULT_EVENT_DEDUPE_CACHE_SIZE = 4096
 
 const eventDedupeCache = new NotificationDedupeCache(DEFAULT_EVENT_DEDUPE_CACHE_SIZE)
 
+type LogPrimitive = string | number | boolean | bigint
+type LogFields = Record<string, LogPrimitive | undefined>
+
 const feedAddressToOracleRef = (feedAddress: Address): Hex => {
 	return padHex(feedAddress as Hex, { size: 32 })
 }
@@ -189,6 +192,18 @@ const toErrorMessage = (error: unknown): string => {
 	}
 
 	return String(error)
+}
+
+const logKeyValues = (runtime: Runtime<Config>, label: string, fields: LogFields): void => {
+	const parts: string[] = []
+	for (const [key, value] of Object.entries(fields)) {
+		if (value === undefined) {
+			continue
+		}
+		parts.push(`${key}=${String(value)}`)
+	}
+
+	runtime.log(`${label}${parts.length > 0 ? ` ${parts.join(' ')}` : ''}`)
 }
 
 const nowUnixSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000))
@@ -364,9 +379,14 @@ const submitFinding = (
 
 	const txHash = bytesToHex(response.txHash || new Uint8Array(32))
 	const txUrl = explorerTxBaseUrl ? `${explorerTxBaseUrl}${txHash}` : undefined
-	runtime.log(
-		`Submitted finding ${index} status=${finding.status} protocol=${finding.protocolAddress} oracleRef=${oracleRef} txHash=${txHash}${txUrl ? ` txUrl=${txUrl}` : ''}`,
-	)
+		logKeyValues(runtime, 'findingSubmitted', {
+			index,
+			status: finding.status,
+			protocol: finding.protocolAddress,
+			oracleRef,
+			txHash,
+			txUrl,
+		})
 
 	return txHash
 }
@@ -485,9 +505,15 @@ const onOracleStatusUpdatedLog = (runtime: Runtime<Config>, log: EVMLog): string
 		githubConfig: runtime.config.notifications?.github,
 	})
 
-	runtime.log(
-		`nonCompliantIncident result notified=${result.notified} reason=${result.reason || '-'} errorMessage=${result.errorMessage || '-'} action=${result.action || '-'} incidentKey=${result.incidentKey || '-'} issueUrl=${result.issueUrl || '-'} eventDedupeKey=${result.eventDedupeKey || '-'}`,
-	)
+		logKeyValues(runtime, 'nonCompliantIncidentResult', {
+			notified: result.notified,
+			reason: result.reason || '-',
+			errorMessage: result.errorMessage || '-',
+			action: result.action || '-',
+			incidentKey: result.incidentKey || '-',
+			issueUrl: result.issueUrl || '-',
+			eventDedupeKey: result.eventDedupeKey || '-',
+		})
 
 	return JSON.stringify(result)
 }
@@ -536,9 +562,13 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 		const targetConfig = runtime.config.targets[discoveredFeed.targetIndex]
 		const shouldVerifyCandidate = targetConfig?.verifyFeeds ?? shouldVerifyFeeds
 		let freshnessObservation: FeedFreshnessObservation | undefined
-		runtime.log(
-			`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
-		)
+			logKeyValues(runtime, 'discoveredCandidate', {
+				targetIndex: discoveredFeed.targetIndex,
+				label: discoveredFeed.label || '-',
+				protocolAddress: discoveredFeed.protocolAddress,
+				candidateAddress: discoveredFeed.feedAddress,
+				adapterType: discoveredFeed.adapterType || '-',
+			})
 		if (stats) {
 				stats.discoveredCandidates += 1
 			}
@@ -598,9 +628,14 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			httpStatusResult,
 			freshnessObservation,
 		})
-		runtime.log(
-			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} code=${statusResult.code} reason=${statusResult.reason} source=${statusResult.source}`,
-		)
+			logKeyValues(runtime, 'feedClassification', {
+				protocolAddress: discoveredFeed.protocolAddress,
+				candidateAddress: discoveredFeed.feedAddress,
+				status: statusResult.status,
+				code: statusResult.code,
+				reason: statusResult.reason,
+				source: statusResult.source,
+			})
 
 		if (statusResult.status === 'UNKNOWN') {
 			unknownCount += 1
@@ -661,14 +696,35 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 
 	for (const [index, target] of runtime.config.targets.entries()) {
 		const stats = targetStats[index]
-		runtime.log(
-			`targetIndex=${index} label=${target.label || '-'} protocol=${target.protocolAddress} discoveredCandidates=${stats.discoveredCandidates} verifiedFeeds=${stats.verifiedFeeds} skippedNonFeeds=${stats.skippedNonFeeds} compliant=${stats.compliantFeeds} unknown=${stats.unknownFeeds} nonCompliant=${stats.nonCompliantFeeds} skippedDuplicateReports=${stats.skippedDuplicateReports} txHashes=[${stats.submittedTxHashes.join(',')}]`,
-		)
-	}
+				logKeyValues(runtime, 'targetSummary', {
+					targetIndex: index,
+					label: target.label || '-',
+					protocol: target.protocolAddress,
+					discoveredCandidates: stats.discoveredCandidates,
+					verifiedFeeds: stats.verifiedFeeds,
+					skippedNonFeeds: stats.skippedNonFeeds,
+					compliant: stats.compliantFeeds,
+					unknown: stats.unknownFeeds,
+					nonCompliant: stats.nonCompliantFeeds,
+					skippedDuplicateReports: stats.skippedDuplicateReports,
+					submittedCount: stats.submittedTxHashes.length,
+				})
+				runtime.log(`targetTxHashes targetIndex=${index} txHashes=[${stats.submittedTxHashes.join(',')}]`)
+			}
 
-	runtime.log(
-		`statusSummary discoveredCandidates=${discoveredFeeds.length} verifiedFeeds=${targetStats.reduce((sum, stats) => sum + stats.verifiedFeeds, 0)} skippedNonFeeds=${targetStats.reduce((sum, stats) => sum + stats.skippedNonFeeds, 0)} nonCompliant=${targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0)} compliant=${compliantCount} unknown=${unknownCount} skippedDuplicateReports=${targetStats.reduce((sum, stats) => sum + stats.skippedDuplicateReports, 0)} submitted=${targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0)}`,
-	)
+			logKeyValues(runtime, 'statusSummary', {
+				discoveredCandidates: discoveredFeeds.length,
+				verifiedFeeds: targetStats.reduce((sum, stats) => sum + stats.verifiedFeeds, 0),
+				skippedNonFeeds: targetStats.reduce((sum, stats) => sum + stats.skippedNonFeeds, 0),
+				nonCompliant: targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0),
+				compliant: compliantCount,
+				unknown: unknownCount,
+				skippedDuplicateReports: targetStats.reduce(
+					(sum, stats) => sum + stats.skippedDuplicateReports,
+					0,
+				),
+				submitted: targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0),
+			})
 
 	return JSON.stringify({
 		discoveredCandidates: discoveredFeeds.length,
