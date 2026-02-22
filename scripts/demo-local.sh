@@ -74,6 +74,24 @@ require_cmd() {
   fi
 }
 
+dashboard_next_bin_exists() {
+  [[ -x "${DASHBOARD_DIR}/node_modules/.bin/next" ]]
+}
+
+ensure_dashboard_dependencies() {
+  if dashboard_next_bin_exists; then
+    return 0
+  fi
+
+  log "Installing dashboard dependencies in ${DASHBOARD_DIR}."
+  (cd "${DASHBOARD_DIR}" && bun install)
+
+  if ! dashboard_next_bin_exists; then
+    echo "Dashboard dependency install finished, but next binary is still missing at ${DASHBOARD_DIR}/node_modules/.bin/next." >&2
+    exit 1
+  fi
+}
+
 upsert_env_var() {
   local file="$1"
   local key="$2"
@@ -570,7 +588,7 @@ require_cmd cre
 require_cmd anvil
 require_cmd node
 if is_truthy "${DEMO_START_DASHBOARD}"; then
-  require_cmd npm
+  require_cmd bun
 fi
 
 PROJECT_BACKUP="$(mktemp /tmp/oracle-hygiene-project.XXXXXX.yaml)"
@@ -646,6 +664,13 @@ append_env_var_if_set "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID"
 append_env_var_if_set "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE"
 append_env_var_if_set "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX"
 append_env_var_if_set "${CRE_ENV_FILE}" "GITHUB_TOKEN"
+if [[ -z "${ORACLE_HYGIENE_GITHUB_TOKEN:-}" && -n "${GITHUB_TOKEN:-}" ]]; then
+  upsert_env_var "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_TOKEN" "${GITHUB_TOKEN}"
+fi
+if [[ -z "${ORACLE_HYGIENE_GITHUB_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]; then
+  # CRE resolves secrets before runtime; keep local demo runnable without requiring a real GitHub token.
+  upsert_env_var "${CRE_ENV_FILE}" "ORACLE_HYGIENE_GITHUB_TOKEN" "demo-placeholder-token"
+fi
 
 log "Deploying OracleRegistry + OracleRegistryReceiver + MockCREForwarder + DemoLendingProtocol with heartbeat fixtures."
 LOCAL_PRIVATE_KEY="${LOCAL_DEPLOY_PRIVATE_KEY}" \
@@ -1043,17 +1068,14 @@ if is_truthy "${DEMO_START_DASHBOARD}"; then
   fi
 
   if [[ "${SHOULD_START_DASHBOARD}" -eq 1 ]]; then
-    if [[ ! -d "${DASHBOARD_DIR}/node_modules" ]]; then
-      log "Installing dashboard dependencies in ${DASHBOARD_DIR}."
-      (cd "${DASHBOARD_DIR}" && npm install)
-    fi
+    ensure_dashboard_dependencies
 
     log "Starting dashboard at http://${DASHBOARD_HOST}:${DASHBOARD_PORT}."
     (
       cd "${DASHBOARD_DIR}"
       NEXT_PUBLIC_LOCAL_RPC_URL="${LOCAL_RPC_URL}" \
       NEXT_PUBLIC_LOCAL_ORACLE_REGISTRY="${ORACLE_REGISTRY}" \
-      npm run dev -- --hostname "${DASHBOARD_HOST}" --port "${DASHBOARD_PORT}"
+      bun run dev -- --hostname "${DASHBOARD_HOST}" --port "${DASHBOARD_PORT}"
     ) >"${DASHBOARD_LOG_FILE}" 2>&1 &
     DASHBOARD_PID="$!"
 
