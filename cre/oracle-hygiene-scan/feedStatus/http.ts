@@ -141,7 +141,7 @@ const liveLookupEnabled = (): boolean =>
 	parseBoolean(readEnv('ORACLE_HYGIENE_CHAINLINK_DEPRECATIONS_LIVE_ENABLED')) ?? true
 
 const demoOverridesEnabled = (): boolean =>
-	parseBoolean(readEnv('ORACLE_HYGIENE_CHAINLINK_DEMO_DEPRECATION_OVERRIDES_ENABLED')) ?? true
+	parseBoolean(readEnv('ORACLE_HYGIENE_CHAINLINK_DEMO_DEPRECATION_OVERRIDES_ENABLED')) ?? false
 
 type HttpFeedStatusOptions = {
 	demoDeprecationOverridesEnabled?: boolean
