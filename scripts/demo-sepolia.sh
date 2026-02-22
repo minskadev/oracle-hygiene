@@ -23,7 +23,6 @@ DEMO_DEPLOY_INFRA="${DEMO_DEPLOY_INFRA:-true}"
 DEMO_RUN_CRE="${DEMO_RUN_CRE:-true}"
 DEMO_RUN_INCIDENT_TRIGGER="${DEMO_RUN_INCIDENT_TRIGGER:-true}"
 DEMO_RUN_REMEDIATION_REPLAY="${DEMO_RUN_REMEDIATION_REPLAY:-true}"
-DEMO_SET_TARGET2_VERIFY_FALSE="${DEMO_SET_TARGET2_VERIFY_FALSE:-false}"
 DEMO_START_DASHBOARD="${DEMO_START_DASHBOARD:-true}"
 DEMO_UPDATE_DASHBOARD_ENV="${DEMO_UPDATE_DASHBOARD_ENV:-true}"
 DEMO_DEPRECATION_OVERRIDES_ENABLED="${DEMO_DEPRECATION_OVERRIDES_ENABLED:-true}"
@@ -843,18 +842,6 @@ if [[ ! "${SEPOLIA_TARGET2_PROTOCOL}" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
   exit 1
 fi
 
-if is_truthy "$DEMO_SET_TARGET2_VERIFY_FALSE"; then
-  log "Emergency override enabled: setting target #2 verifyFeeds=false."
-  node - "$CONFIG_FILE" <<'NODE'
-const fs = require('fs')
-const configPath = process.argv[2]
-const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
-if (Array.isArray(config.targets) && config.targets.length >= 2) {
-  config.targets[1] = { ...config.targets[1], verifyFeeds: false }
-}
-fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
-NODE
-fi
 apply_github_notifications_config "$CONFIG_FILE" "${CRE_RUNTIME_ENV_FILE:-${CRE_ENV_FILE}}" "${ROOT_DIR}/cre/.env"
 apply_feed_status_config "$CONFIG_FILE" "$DEMO_DEPRECATION_OVERRIDES_ENABLED"
 
