@@ -534,26 +534,42 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 	let compliantCount = 0
 	let unknownCount = 0
 
-	for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
-		const stats = targetStats[discoveredFeed.targetIndex]
-		const targetConfig = runtime.config.targets[discoveredFeed.targetIndex]
-		const shouldVerifyCandidate = targetConfig?.verifyFeeds ?? shouldVerifyFeeds
-		let freshnessObservation: FeedFreshnessObservation | undefined
-		runtime.log(
-			`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
-		)
-		if (stats) {
-			stats.discoveredCandidates += 1
-		}
+		for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
+			const stats = targetStats[discoveredFeed.targetIndex]
+			const targetConfig = runtime.config.targets[discoveredFeed.targetIndex]
+			const shouldVerifyCandidate = targetConfig?.verifyFeeds ?? shouldVerifyFeeds
+			let verificationDegradedByCallLimit = false
+			let freshnessObservation: FeedFreshnessObservation | undefined
+			runtime.log(
+				`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
+			)
+			if (stats) {
+				stats.discoveredCandidates += 1
+			}
 
-			if (shouldVerifyCandidate) {
-				const verification = await isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress)
-				if (!verification.ok) {
-					if (isCallLimitReason(verification.reason)) {
-						runtime.log(
-							`feedVerification degraded protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason}; continuing without freshnessObservation`,
-						)
-					} else {
+			const httpStatusResult = await getFeedStatusFromHttp(
+				discoveredFeed.chainId,
+				discoveredFeed.feedAddress,
+				{
+					demoDeprecationOverridesEnabled:
+						runtime.config.feedStatus?.demoDeprecationOverridesEnabled,
+				},
+			)
+			const isDeprecatedByHttp = httpStatusResult?.code === 'DEPRECATED_FEED'
+
+			if (isDeprecatedByHttp) {
+				runtime.log(
+					`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=deprecated_status_from_http source=${httpStatusResult?.source}`,
+				)
+			} else if (shouldVerifyCandidate) {
+					const verification = await isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress)
+					if (!verification.ok) {
+						if (isCallLimitReason(verification.reason)) {
+							verificationDegradedByCallLimit = true
+							runtime.log(
+								`feedVerification degraded protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason}; continuing without freshnessObservation`,
+							)
+						} else {
 						if (stats) {
 							stats.skippedNonFeeds += 1
 						}
@@ -571,30 +587,22 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 					runtime.log(
 						`feedVerification passed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} result=aggregatorV3`,
 					)
-					freshnessObservation = {
-						updatedAtSeconds: verification.latestRoundData.updatedAt,
-						observedAtSeconds,
+						freshnessObservation = {
+							updatedAtSeconds: verification.latestRoundData.updatedAt,
+							observedAtSeconds,
+						}
 					}
-				}
 			} else {
 				runtime.log(
 					`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false targetIndex=${discoveredFeed.targetIndex}`,
 				)
 			}
 
-		const httpStatusResult = await getFeedStatusFromHttp(
-			discoveredFeed.chainId,
-			discoveredFeed.feedAddress,
-			{
-				demoDeprecationOverridesEnabled:
-					runtime.config.feedStatus?.demoDeprecationOverridesEnabled,
-			},
-		)
-		const statusResult =
-			httpStatusResult ||
-			getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {
-				freshnessObservation,
-			})
+			const statusResult =
+				httpStatusResult ||
+				getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {
+					freshnessObservation,
+				})
 		runtime.log(
 			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} code=${statusResult.code} reason=${statusResult.reason} source=${statusResult.source}`,
 		)
@@ -635,12 +643,18 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			}
 		}
 
-		if (registryAddress && hasMatchingReport(runtime, evmClient, registryAddress, finding)) {
-			if (stats) {
-				stats.skippedDuplicateReports += 1
+			const skipIdempotencyRead =
+				statusResult.source === 'http_demo_override' || verificationDegradedByCallLimit
+			if (skipIdempotencyRead) {
+				runtime.log(
+					`idempotency skipped protocol=${finding.protocolAddress} oracleRef=${resolveOracleRef(finding)} reason=${statusResult.source === 'http_demo_override' ? 'http_demo_override' : 'verification_call_limit'}`,
+				)
+			} else if (registryAddress && hasMatchingReport(runtime, evmClient, registryAddress, finding)) {
+				if (stats) {
+					stats.skippedDuplicateReports += 1
+				}
+				continue
 			}
-			continue
-		}
 
 		const txHash = submitFinding(runtime, evmClient, runtime.config, finding, index, explorerTxBaseUrl)
 		if (stats) {
