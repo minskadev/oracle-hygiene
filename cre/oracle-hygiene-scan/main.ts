@@ -706,10 +706,10 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 					compliant: stats.compliantFeeds,
 					unknown: stats.unknownFeeds,
 					nonCompliant: stats.nonCompliantFeeds,
-					skippedDuplicateReports: stats.skippedDuplicateReports,
+					skippedDuplicate: stats.skippedDuplicateReports,
 					submittedCount: stats.submittedTxHashes.length,
 				})
-				runtime.log(`targetTxHashes targetIndex=${index} txHashes=[${stats.submittedTxHashes.join(',')}]`)
+				runtime.log(`targetTxHashes index=${index} txHashes=[${stats.submittedTxHashes.join(',')}]`)
 			}
 
 			logKeyValues(runtime, 'statusSummary', {
@@ -719,10 +719,7 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 				nonCompliant: targetStats.reduce((sum, stats) => sum + stats.nonCompliantFeeds, 0),
 				compliant: compliantCount,
 				unknown: unknownCount,
-				skippedDuplicateReports: targetStats.reduce(
-					(sum, stats) => sum + stats.skippedDuplicateReports,
-					0,
-				),
+				skippedDuplicate: targetStats.reduce((sum, stats) => sum + stats.skippedDuplicateReports, 0),
 				submitted: targetStats.reduce((sum, stats) => sum + stats.submittedTxHashes.length, 0),
 			})
 
