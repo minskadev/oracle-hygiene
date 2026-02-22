@@ -26,8 +26,13 @@ import {
 } from 'viem'
 import { z } from 'zod'
 import { OracleRegistry, OracleRegistryReceiver } from '../contracts/abi'
+import {
+	classifyByHttpThenHeartbeat,
+	maybeVerifyFeed,
+	shouldSkipIdempotency,
+} from './candidatePipeline'
 import type { DiscoveryReadClient } from './discovery/adapters/types'
-import { getFeedStatus, type FeedFreshnessObservation } from './feedStatus/source'
+import type { FeedFreshnessObservation } from './feedStatus/source'
 import { getFeedStatusFromHttp } from './feedStatus/http'
 import {
 	buildOracleStatusUpdatedLogTriggerConfig,
@@ -184,14 +189,6 @@ const toErrorMessage = (error: unknown): string => {
 	}
 
 	return String(error)
-}
-
-const isCallLimitReason = (reason: string | undefined): boolean => {
-	if (!reason) {
-		return false
-	}
-
-	return reason.toLowerCase().includes('calllimit')
 }
 
 const nowUnixSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000))
@@ -534,16 +531,15 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 	let compliantCount = 0
 	let unknownCount = 0
 
-		for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
-			const stats = targetStats[discoveredFeed.targetIndex]
-			const targetConfig = runtime.config.targets[discoveredFeed.targetIndex]
-			const shouldVerifyCandidate = targetConfig?.verifyFeeds ?? shouldVerifyFeeds
-			let verificationDegradedByCallLimit = false
-			let freshnessObservation: FeedFreshnessObservation | undefined
-			runtime.log(
-				`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
-			)
-			if (stats) {
+	for (const [index, discoveredFeed] of discoveredFeeds.entries()) {
+		const stats = targetStats[discoveredFeed.targetIndex]
+		const targetConfig = runtime.config.targets[discoveredFeed.targetIndex]
+		const shouldVerifyCandidate = targetConfig?.verifyFeeds ?? shouldVerifyFeeds
+		let freshnessObservation: FeedFreshnessObservation | undefined
+		runtime.log(
+			`discoveredCandidate targetIndex=${discoveredFeed.targetIndex} label=${discoveredFeed.label || '-'} protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} adapterType=${discoveredFeed.adapterType || '-'}`,
+		)
+		if (stats) {
 				stats.discoveredCandidates += 1
 			}
 
@@ -554,55 +550,54 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 					demoDeprecationOverridesEnabled:
 						runtime.config.feedStatus?.demoDeprecationOverridesEnabled,
 				},
+		)
+		const isDeprecatedByHttp = httpStatusResult?.code === 'DEPRECATED_FEED'
+		const verificationDecision = await maybeVerifyFeed({
+			shouldVerifyCandidate,
+			isDeprecatedByHttp,
+			observedAtSeconds,
+			verifyAggregator: async () =>
+				isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress),
+		})
+
+		if (verificationDecision.kind === 'bypassed_deprecated') {
+			runtime.log(
+				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=deprecated_status_from_http source=${httpStatusResult?.source}`,
 			)
-			const isDeprecatedByHttp = httpStatusResult?.code === 'DEPRECATED_FEED'
-
-			if (isDeprecatedByHttp) {
-				runtime.log(
-					`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=deprecated_status_from_http source=${httpStatusResult?.source}`,
-				)
-			} else if (shouldVerifyCandidate) {
-					const verification = await isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress)
-					if (!verification.ok) {
-						if (isCallLimitReason(verification.reason)) {
-							verificationDegradedByCallLimit = true
-							runtime.log(
-								`feedVerification degraded protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason}; continuing without freshnessObservation`,
-							)
-						} else {
-						if (stats) {
-							stats.skippedNonFeeds += 1
-						}
-
-						runtime.log(
-							`feedVerification skipped protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason || 'unknown'}`,
-						)
-						continue
-					}
-				} else {
-					if (stats) {
-						stats.verifiedFeeds += 1
-					}
-
-					runtime.log(
-						`feedVerification passed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} result=aggregatorV3`,
-					)
-						freshnessObservation = {
-							updatedAtSeconds: verification.latestRoundData.updatedAt,
-							observedAtSeconds,
-						}
-					}
-			} else {
-				runtime.log(
-					`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false targetIndex=${discoveredFeed.targetIndex}`,
-				)
+		} else if (verificationDecision.kind === 'bypassed_config') {
+			runtime.log(
+				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false targetIndex=${discoveredFeed.targetIndex}`,
+			)
+		} else if (verificationDecision.kind === 'degraded_call_limit') {
+			runtime.log(
+				`feedVerification degraded protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verificationDecision.reason}; continuing without freshnessObservation`,
+			)
+		} else if (verificationDecision.kind === 'skipped_non_feed') {
+			if (stats) {
+				stats.skippedNonFeeds += 1
 			}
 
-			const statusResult =
-				httpStatusResult ||
-				getFeedStatus(discoveredFeed.chainId, discoveredFeed.feedAddress, {
-					freshnessObservation,
-				})
+			runtime.log(
+				`feedVerification skipped protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verificationDecision.reason}`,
+			)
+			continue
+		} else {
+			if (stats) {
+				stats.verifiedFeeds += 1
+			}
+
+			runtime.log(
+				`feedVerification passed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} result=aggregatorV3`,
+			)
+			freshnessObservation = verificationDecision.freshnessObservation
+		}
+
+		const statusResult = classifyByHttpThenHeartbeat({
+			chainId: discoveredFeed.chainId,
+			feedAddress: discoveredFeed.feedAddress,
+			httpStatusResult,
+			freshnessObservation,
+		})
 		runtime.log(
 			`feedClassification protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} status=${statusResult.status} code=${statusResult.code} reason=${statusResult.reason} source=${statusResult.source}`,
 		)
@@ -643,13 +638,15 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			}
 		}
 
-			const skipIdempotencyRead =
-				statusResult.source === 'http_demo_override' || verificationDegradedByCallLimit
-			if (skipIdempotencyRead) {
-				runtime.log(
-					`idempotency skipped protocol=${finding.protocolAddress} oracleRef=${resolveOracleRef(finding)} reason=${statusResult.source === 'http_demo_override' ? 'http_demo_override' : 'verification_call_limit'}`,
-				)
-			} else if (registryAddress && hasMatchingReport(runtime, evmClient, registryAddress, finding)) {
+		const skipIdempotencyRead = shouldSkipIdempotency({
+			statusSource: statusResult.source,
+			verificationDecision,
+		})
+		if (skipIdempotencyRead) {
+			runtime.log(
+				`idempotency skipped protocol=${finding.protocolAddress} oracleRef=${resolveOracleRef(finding)} reason=${statusResult.source === 'http_demo_override' ? 'http_demo_override' : 'verification_call_limit'}`,
+			)
+		} else if (registryAddress && hasMatchingReport(runtime, evmClient, registryAddress, finding)) {
 				if (stats) {
 					stats.skippedDuplicateReports += 1
 				}
