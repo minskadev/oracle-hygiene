@@ -1005,6 +1005,8 @@ source "$HANDOFF_FILE"
 
 CRE_SMOKE_TX_HASH=""
 TX_HASHES=()
+TX_HASHES_PHASE1=()
+TX_HASHES_PHASE2=()
 HEARTBEAT_OK_COUNT=""
 HEARTBEAT_EXCEEDED_COUNT=""
 HEARTBEAT_SOURCE_COUNT=""
@@ -1073,6 +1075,7 @@ if is_truthy "$DEMO_RUN_CRE"; then
     --trigger-index 0 | tee "$CRE_LOG_FILE"
 
   mapfile -t TX_HASHES < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "$CRE_LOG_FILE" | sed 's/txHash=//' | awk '!seen[$0]++')
+  TX_HASHES_PHASE1=("${TX_HASHES[@]}")
   if [[ "${#TX_HASHES[@]}" -eq 0 ]]; then
     echo "No submission tx hashes found in phase-1 CRE output." >&2
     exit 1
@@ -1187,12 +1190,12 @@ if is_truthy "$DEMO_RUN_CRE"; then
       --non-interactive \
       --trigger-index 0 | tee "$CRE_LOG_FILE_AFTER"
 
-    mapfile -t TX_HASHES_AFTER < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "$CRE_LOG_FILE_AFTER" | sed 's/txHash=//' | awk '!seen[$0]++')
-    if [[ "${#TX_HASHES_AFTER[@]}" -eq 0 ]]; then
+    mapfile -t TX_HASHES_PHASE2 < <(grep -Eo 'txHash=0x[0-9a-fA-F]{64}' "$CRE_LOG_FILE_AFTER" | sed 's/txHash=//' | awk '!seen[$0]++')
+    if [[ "${#TX_HASHES_PHASE2[@]}" -eq 0 ]]; then
       echo "No submission tx hashes found in post-remediation CRE output." >&2
       exit 1
     fi
-    mapfile -t TX_HASHES < <(printf '%s\n' "${TX_HASHES[@]}" "${TX_HASHES_AFTER[@]}" | awk 'NF && !seen[$0]++')
+    mapfile -t TX_HASHES < <(printf '%s\n' "${TX_HASHES_PHASE1[@]}" "${TX_HASHES_PHASE2[@]}" | awk 'NF && !seen[$0]++')
 
     HEARTBEAT_OK_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_OK' "$CRE_LOG_FILE_AFTER" || true)"
     HEARTBEAT_EXCEEDED_COUNT_AFTER="$(grep -c 'code=HEARTBEAT_EXCEEDED' "$CRE_LOG_FILE_AFTER" || true)"
@@ -1397,9 +1400,20 @@ if is_truthy "$DEMO_RUN_CRE"; then
   else
     echo "REMEDIATION_REPLAY=false"
   fi
-  for tx_hash in "${TX_HASHES[@]}"; do
-    echo "TX_HASH=${tx_hash}"
-  done
+  echo "PHASE1_TX_HASH_COUNT=${#TX_HASHES_PHASE1[@]}"
+  if [[ "${#TX_HASHES_PHASE1[@]}" -gt 0 ]]; then
+    echo "PHASE1_LAST_TX_HASH=${TX_HASHES_PHASE1[-1]}"
+  fi
+  if is_truthy "$DEMO_RUN_REMEDIATION_REPLAY"; then
+    echo "PHASE2_TX_HASH_COUNT=${#TX_HASHES_PHASE2[@]}"
+    if [[ "${#TX_HASHES_PHASE2[@]}" -gt 0 ]]; then
+      echo "PHASE2_LAST_TX_HASH=${TX_HASHES_PHASE2[-1]}"
+    fi
+  fi
+  echo "TX_HASH_COUNT=${#TX_HASHES[@]}"
+  if [[ "${#TX_HASHES[@]}" -gt 0 ]]; then
+    echo "TX_HASH=${TX_HASHES[-1]}"
+  fi
 fi
 if [[ -n "${DEMO_RECEIVER_REPORTER_ENABLE_TX_HASH}" ]]; then
   echo "RECEIVER_REPORTER_TEMP_ENABLE_TX_HASH=${DEMO_RECEIVER_REPORTER_ENABLE_TX_HASH}"
