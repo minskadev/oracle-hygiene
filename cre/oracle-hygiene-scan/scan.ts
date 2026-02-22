@@ -143,9 +143,8 @@ export const scanTargets = async (config: ScanConfig, deps: ScanDeps = {}): Prom
 		)
 	}
 
-	log(
-		`scanTargets summary targets=${config.targets.length} discoveredFeeds=${discovered.length} perTargetCounts=[${perTargetCounts.join(',')}]`,
-	)
+	log(`scanTargets summary targetCount=${config.targets.length} discoveredFeeds=${discovered.length}`)
+	log(`scanTargets perTargetCountList=[${perTargetCounts.join(',')}]`)
 
 	return discovered
 }
