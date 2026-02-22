@@ -117,6 +117,41 @@ require_env() {
   fi
 }
 
+load_env_file_defaults() {
+  local file="$1"
+  if [[ ! -f "${file}" ]]; then
+    return 0
+  fi
+
+  local -A preserved_values=()
+  local -A seen_keys=()
+  local raw_line key
+  while IFS= read -r raw_line; do
+    if [[ "${raw_line}" =~ ^[[:space:]]*# ]]; then
+      continue
+    fi
+    if [[ "${raw_line}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+      key="${BASH_REMATCH[2]}"
+      if [[ -n "${seen_keys[${key}]:-}" ]]; then
+        continue
+      fi
+      seen_keys["${key}"]=1
+      if [[ -n "${!key:-}" ]]; then
+        preserved_values["${key}"]="${!key}"
+      fi
+    fi
+  done < "${file}"
+
+  # shellcheck disable=SC1090
+  set -a
+  source "${file}"
+  set +a
+
+  for key in "${!preserved_values[@]}"; do
+    export "${key}=${preserved_values[${key}]}"
+  done
+}
+
 upsert_env_var() {
   local file="$1"
   local key="$2"
@@ -344,10 +379,11 @@ disable_receiver_reporter_after_demo() {
 apply_github_notifications_config() {
   local config_file="$1"
   local env_file="${2:-}"
+  local fallback_env_file="${3:-}"
 
-  node - "$config_file" "$env_file" <<'NODE'
+  node - "$config_file" "$env_file" "$fallback_env_file" <<'NODE'
 const fs = require('fs')
-const [configPath, envPath] = process.argv.slice(2)
+const [configPath, envPath, fallbackEnvPath] = process.argv.slice(2)
 
 const toBool = (value) => {
   if (typeof value !== 'string') return undefined
@@ -363,9 +399,9 @@ const parseCsv = (value) => {
   return items.length > 0 ? items : undefined
 }
 
-const stripTokenField = (value) => {
+const stripGitHubAuthFields = (value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
-  const { token: _token, ...rest } = value
+  const { token: _token, tokenSecretId: _tokenSecretId, tokenSecretNamespace: _tokenSecretNamespace, ...rest } = value
   return rest
 }
 
@@ -391,14 +427,12 @@ const parseDotEnv = (filePath) => {
 }
 
 const envFromFile = parseDotEnv(envPath)
-const readVar = (key) => process.env[key] ?? envFromFile[key]
+const envFromFallbackFile = parseDotEnv(fallbackEnvPath)
+const readVar = (key) => process.env[key] ?? envFromFile[key] ?? envFromFallbackFile[key]
 
 const repo = readVar('ORACLE_HYGIENE_GITHUB_REPO')
 const enabled = toBool(readVar('ORACLE_HYGIENE_GITHUB_ENABLED'))
 const routesRaw = readVar('ORACLE_HYGIENE_GITHUB_ROUTES_JSON')
-const tokenSecretId = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID')
-const tokenSecretNamespace = readVar('ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE')
-
 if (!repo && !routesRaw && enabled !== true) {
   process.exit(0)
 }
@@ -406,9 +440,9 @@ if (!repo && !routesRaw && enabled !== true) {
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'))
 const existingGitHubRaw =
   config.notifications && typeof config.notifications === 'object' ? config.notifications.github || {} : {}
-const existingGitHub = stripTokenField(existingGitHubRaw)
+const existingGitHub = stripGitHubAuthFields(existingGitHubRaw)
 const existingRoutes = Array.isArray(existingGitHubRaw.routes)
-  ? existingGitHubRaw.routes.map(stripTokenField)
+  ? existingGitHubRaw.routes.map(stripGitHubAuthFields)
   : undefined
 const github = {
   ...existingGitHub,
@@ -427,15 +461,13 @@ const github = {
   ...(readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX')
     ? { issueTitlePrefix: readVar('ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX') }
     : {}),
-  ...(tokenSecretId ? { tokenSecretId } : {}),
-  ...(tokenSecretNamespace ? { tokenSecretNamespace } : {}),
 }
 
 if (routesRaw) {
   try {
     const parsed = JSON.parse(routesRaw)
     if (Array.isArray(parsed)) {
-      github.routes = parsed.map(stripTokenField)
+      github.routes = parsed.map(stripGitHubAuthFields)
     }
   } catch {
     // ignore invalid route JSON
@@ -731,12 +763,7 @@ if is_truthy "$DEMO_START_DASHBOARD"; then
   require_cmd npm
 fi
 
-if [[ (-z "${TESTNET_RPC_URL:-}" || -z "${TESTNET_PRIVATE_KEY:-}") && -f "$ENV_FILE" ]]; then
-  # shellcheck disable=SC1090
-  set -a
-  source "$ENV_FILE"
-  set +a
-fi
+load_env_file_defaults "$ENV_FILE"
 
 require_env TESTNET_RPC_URL
 require_env TESTNET_PRIVATE_KEY
@@ -760,6 +787,9 @@ if is_truthy "$DEMO_RUN_CRE"; then
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_ISSUE_TITLE_PREFIX"
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "GITHUB_TOKEN"
+  if [[ -z "${ORACLE_HYGIENE_GITHUB_TOKEN:-}" && -n "${GITHUB_TOKEN:-}" ]]; then
+    upsert_env_var "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN" "$GITHUB_TOKEN"
+  fi
 
   # Ensure workflow code that reads process.env can resolve GitHub notifier settings.
   # shellcheck disable=SC1090
@@ -825,7 +855,7 @@ if (Array.isArray(config.targets) && config.targets.length >= 2) {
 fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
 NODE
 fi
-apply_github_notifications_config "$CONFIG_FILE" "${CRE_RUNTIME_ENV_FILE:-${CRE_ENV_FILE}}"
+apply_github_notifications_config "$CONFIG_FILE" "${CRE_RUNTIME_ENV_FILE:-${CRE_ENV_FILE}}" "${ROOT_DIR}/cre/.env"
 apply_feed_status_config "$CONFIG_FILE" "$DEMO_DEPRECATION_OVERRIDES_ENABLED"
 
 if [[ ! -f "$HANDOFF_FILE" ]]; then
