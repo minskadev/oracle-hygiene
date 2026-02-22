@@ -1,43 +1,41 @@
-# Oracle Hygiene: Risk Detection for Feed Selection and Freshness
+# Oracle Hygiene: Feed Selection and Freshness Risk
 
 ## Problem
 
-Protocols often integrate Chainlink feeds once and rarely revisit them. Over time this can introduce silent risk:
+Protocols often integrate Chainlink feeds once and rarely revisit those dependencies. Over time, risk accumulates:
 
-- feed address is deprecated or no longer recommended
-- feed freshness drifts beyond expected heartbeat
+- feed addresses can become deprecated or no longer recommended
+- heartbeat freshness can drift beyond expected thresholds
 - integration assumptions change while protocol code remains static
 
-At the contract level, reads may still succeed, so these failures are easy to miss until incident response.
+Because reads may still return values, these issues are easy to miss without continuous monitoring.
 
-## Why this matters
+## Why it matters
 
 Oracle hygiene is dependency hygiene for onchain systems:
 
-- feed metadata changes over time
+- upstream feed metadata changes
 - protocol integrations do not auto-upgrade
-- risk accumulates unless monitored continuously
+- stale or deprecated references can persist silently
 
-## Current implemented checks
+## Implemented checks in this repo
 
-The current codebase automatically evaluates:
-
-1. Deprecated/non-recommended feeds from static status data.
-2. Heartbeat freshness using `latestRoundData().updatedAt` vs configured `heartbeatSeconds`.
+1. Deprecated feed detection from Chainlink deprecating-feeds data (live HTTP), with optional demo overrides.
+2. Heartbeat freshness checks using `latestRoundData().updatedAt` and configured heartbeat metadata.
 
 ## What success looks like
 
-A protocol operator or risk team can:
+Operators can:
 
-1. Point to protocol address(es).
-2. Discover feeds used by those targets.
-3. Receive machine-readable findings (`COMPLIANT` / `NON_COMPLIANT` with reason).
-4. Verify onchain evidence through `OracleRegistry` events and tx hashes.
+1. point the workflow at protocol targets
+2. discover feed usage
+3. produce machine-readable findings (`COMPLIANT` / `NON_COMPLIANT` + reason)
+4. verify onchain evidence via `OracleRegistry` events and tx hashes
 
 ## Non-goals
 
 - replacing oracle infrastructure
-- protocol exploit simulation/economic modeling
+- exploit simulation or economic risk modeling
 - universal protocol parser coverage
 
 This project is focused on monitoring and signaling, not prevention.

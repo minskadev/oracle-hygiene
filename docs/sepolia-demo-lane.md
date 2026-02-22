@@ -15,14 +15,8 @@ This performs:
 - Sepolia infra deploy + handoff artifact (`deployments/sepolia-handoff.env`)
 - deterministic demo target deploy (`deployments/sepolia-demo-targets.env`)
 - production config sync (`cre/oracle-hygiene-scan/config.production.json`)
-- verification-first defaults (no target is set to `verifyFeeds=false` unless explicitly overridden)
+- verification-first defaults (`verifyFeeds` remains enabled for all configured targets)
 - phase-1 CRE broadcast with stale-heartbeat finding, onchain remediation (`setUpdatedAt`), then phase-2 replay verification
-
-Emergency-only fallback to disable feed verification for target #2:
-
-```bash
-DEMO_SET_TARGET2_VERIFY_FALSE=true ./scripts/demo-sepolia.sh
-```
 
 Equivalent manual path:
 
@@ -205,5 +199,5 @@ echo "http://localhost:3000/?network=sepolia&protocol=$DEMO_PROTOCOL"
 
 - `ORACLE_REGISTRY_ADDRESS`
 - `ORACLE_REGISTRY_RECEIVER`
-- one or more CRE submission tx hashes
-- dashboard share URL for the same protocol
+- one or more CRE report tx hashes
+- one or more `DASHBOARD_SHARE_LINK_1..N` values for configured targets

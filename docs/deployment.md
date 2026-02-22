@@ -1,6 +1,6 @@
 # Deployment and Demo Runbook
 
-This runbook is optimized for judge/demo day. It provides deterministic commands and checklist outputs for both local Anvil and Sepolia.
+This runbook is aligned to the current scripts and workflow behavior in this repository.
 
 ## Prerequisites
 
@@ -11,15 +11,29 @@ Required tools:
 - `anvil`
 - `cre`
 - `npm`
+- `node`
 
-Repo bootstrap:
+Bootstrap env files:
 
 ```bash
 cp .env.example .env
+cp cre/.env.example cre/.env
+```
+
+Load shared variables:
+
+```bash
 source .env
 ```
 
-## Demo Day: Local (one command)
+For Sepolia runs, ensure at least:
+
+- `TESTNET_RPC_URL`
+- `TESTNET_PRIVATE_KEY`
+- `ORACLE_REGISTRY_OWNER_PRIVATE_KEY` (if owner differs from deployer)
+- `cre/.env` contains `CRE_ETH_PRIVATE_KEY` (64 hex chars, no `0x`)
+
+## Local End-to-End
 
 Run:
 
@@ -27,80 +41,91 @@ Run:
 ./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
 ```
 
-This command deploys the local stack, runs one CRE simulation tick, and prints checklist lines.
+This performs:
 
-Show only checklist output:
+- local stack deploy (`OracleRegistry`, `OracleRegistryReceiver`, `MockCREForwarder`, demo protocol, heartbeat feeds)
+- staging config + heartbeat fixture patching
+- phase-1 CRE run
+- optional incident-trigger replay (`trigger-index=1`)
+- optional remediation replay + phase-2 CRE run
+- optional dashboard startup
+
+Extract deterministic proof lines:
 
 ```bash
-grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|PHASE1_COMPLIANT_COUNT=|PHASE1_NON_COMPLIANT_COUNT=|REMEDIATION_REPLAY=|REMEDIATION_TX_HASH=|PHASE2_COMPLIANT_COUNT=|PHASE2_NON_COMPLIANT_COUNT=|HEARTBEAT_OK_COUNT_AFTER=|HEARTBEAT_EXCEEDED_COUNT_AFTER=|DEPRECATED_FEED_COUNT_AFTER=|REMEDIATION_STATUS_DELTA=|TX_HASH=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
+grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_SECONDS_BASE=|HEARTBEAT_SECONDS_EFFECTIVE=|CHAIN_TIME_DRIFT_SECONDS=|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|HEALTHY_FEED_SYNC_TX_HASH=|PHASE1_COMPLIANT_COUNT=|PHASE1_NON_COMPLIANT_COUNT=|REMEDIATION_REPLAY=|REMEDIATION_TX_HASH=|PHASE2_COMPLIANT_COUNT=|PHASE2_NON_COMPLIANT_COUNT=|HEARTBEAT_OK_COUNT_AFTER=|HEARTBEAT_EXCEEDED_COUNT_AFTER=|DEPRECATED_FEED_COUNT_AFTER=|REMEDIATION_STATUS_DELTA=|TX_HASH=|INCIDENT_TRIGGER_EXECUTED=|INCIDENT_TRIGGER_TX_HASH=|INCIDENT_TRIGGER_EVENT_INDEX=|INCIDENT_TRIGGER_RESULT=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
 ```
 
-Expected values for judges:
-
-- protocol address: `DEMO_PROTOCOL`
-- registry address: `ORACLE_REGISTRY`
-- receiver address: `ORACLE_REGISTRY_RECEIVER`
-- heartbeat fixture feeds: `STALE_HEARTBEAT_FEED`, `HEALTHY_HEARTBEAT_FEED`
-- heartbeat evidence counts: `HEARTBEAT_OK_COUNT`, `HEARTBEAT_EXCEEDED_COUNT`
-- deprecated fixture feed: `DEPRECATED_FEED`
-- deprecated evidence count: `DEPRECATED_FEED_COUNT`
-- phase-1 summary counts: `PHASE1_COMPLIANT_COUNT`, `PHASE1_NON_COMPLIANT_COUNT`
-- remediation replay evidence: `REMEDIATION_TX_HASH`, `REMEDIATION_STATUS_DELTA`
-- phase-2 summary counts: `PHASE2_COMPLIANT_COUNT`, `PHASE2_NON_COMPLIANT_COUNT`
-- tx hashes: one or more `TX_HASH=...`
-- dashboard URL/share link: `DASHBOARD_URL`, `DASHBOARD_SHARE_LINK`
-
-Optional: skip auto-starting dashboard.
+Common local toggles:
 
 ```bash
 DEMO_START_DASHBOARD=false ./scripts/demo-local.sh
+DEMO_RUN_REMEDIATION_REPLAY=false ./scripts/demo-local.sh
+DEMO_RUN_INCIDENT_TRIGGER=false ./scripts/demo-local.sh
+DEMO_DEPRECATION_OVERRIDES_ENABLED=false ./scripts/demo-local.sh
+DEMO_KEEP_ANVIL_RUNNING=false ./scripts/demo-local.sh
 ```
 
-## Demo Day: Sepolia
+## Sepolia End-to-End (One Command)
 
-One-command path:
+Run:
 
 ```bash
-./scripts/demo-sepolia.sh
+./scripts/demo-sepolia.sh | tee /tmp/oracle-hygiene-sepolia.log
 ```
 
-Default behavior is verification-first: all configured targets keep `verifyFeeds` enabled.
-The script now runs a two-phase heartbeat demo by default:
-- phase 1 includes a deterministic `HEARTBEAT_EXCEEDED` finding on the stale demo feed
-- remediation updates stale feed `updatedAt` onchain
-- phase 2 rerun verifies `HEARTBEAT_EXCEEDED_COUNT_AFTER=0`
+This orchestration script performs:
 
-Disable the remediation replay only if needed:
+- infrastructure deploy + handoff artifact (`deployments/sepolia-handoff.env`)
+- deterministic demo target deploy (`deployments/sepolia-demo-targets.env`)
+- production config sync (`cre/oracle-hygiene-scan/config.production.json`)
+- phase-1 CRE run with expected heartbeat/deprecation evidence
+- optional incident-trigger replay
+- optional stale-feed remediation + phase-2 CRE rerun
+- optional dashboard startup and per-target share-link output
+
+Key output fields include:
+
+- registry/receiver addresses
+- `SEPOLIA_PROTOCOL_TARGETS`
+- `DASHBOARD_SHARE_LINK_1..N`
+- `CRE_SMOKE_TX_HASH`
+- phase-1/phase-2 counters and `REMEDIATION_STATUS_DELTA`
+- `INCIDENT_TRIGGER_*`
+
+Common Sepolia toggles:
 
 ```bash
 DEMO_RUN_REMEDIATION_REPLAY=false ./scripts/demo-sepolia.sh
+DEMO_RUN_INCIDENT_TRIGGER=false ./scripts/demo-sepolia.sh
+DEMO_START_DASHBOARD=false ./scripts/demo-sepolia.sh
 ```
 
-Emergency-only fallback for target #2:
+## Sepolia Script-by-Script Path
+
+If you prefer explicit control:
+
+### 1) Deploy registry + receiver and write handoff artifact
 
 ```bash
-DEMO_SET_TARGET2_VERIFY_FALSE=true ./scripts/demo-sepolia.sh
-```
-
-Fast path (recommended): run the deployment + handoff script, then sync production config.
-
-```bash
-TESTNET_RPC_URL="https://your-sepolia-rpc" \
-TESTNET_PRIVATE_KEY="0xYOUR_TESTNET_PRIVATE_KEY" \
-ORACLE_REGISTRY_OWNER_PRIVATE_KEY="0xYOUR_OWNER_KEY_IF_NEEDED" \
 ./scripts/sepolia-deploy-and-handoff.sh
-
-SEPOLIA_PROTOCOL_TARGETS="0xYOUR_SEPOLIA_PROTOCOL" \
-./scripts/update-production-config-from-handoff.sh
 ```
 
-If you need deterministic Sepolia demo targets (mixed compliant/non-compliant + non-compliant heartbeat), run:
+Output artifact:
+
+- `deployments/sepolia-handoff.env`
+
+### 2) Deploy deterministic Sepolia demo targets
 
 ```bash
 ./scripts/sepolia-deploy-demo-targets.sh
 ```
 
-Then use the emitted `SEPOLIA_PROTOCOL_TARGETS=...` and `SEPOLIA_PROTOCOL_ADAPTERS=...` values with:
+Output artifact:
+
+- `deployments/sepolia-demo-targets.env`
+
+### 3) Sync CRE production config
 
 ```bash
 SEPOLIA_PROTOCOL_TARGETS="0xTARGET_A,0xTARGET_B" \
@@ -108,117 +133,7 @@ SEPOLIA_PROTOCOL_ADAPTERS="protocol-demo,abi-getter" \
 ./scripts/update-production-config-from-handoff.sh
 ```
 
-Artifact output:
-
-- `deployments/sepolia-handoff.env` (canonical addresses + tx hashes + links)
-
-### 1) Export required variables
-
-```bash
-export TESTNET_RPC_URL="https://your-sepolia-rpc"
-export TESTNET_PRIVATE_KEY="0xYOUR_TESTNET_PRIVATE_KEY"
-export ORACLE_REGISTRY_OWNER_PRIVATE_KEY="0xYOUR_OWNER_KEY_IF_NEEDED"
-export CRE_ETH_PRIVATE_KEY="YOUR_64_HEX_PRIVATE_KEY_WITHOUT_0X"
-```
-
-### 2) Deploy `OracleRegistry`
-
-```bash
-forge script script/DeployOracleRegistryTestnet.s.sol:DeployOracleRegistryTestnet \
-  --rpc-url "$TESTNET_RPC_URL" \
-  --broadcast | tee /tmp/oracle-registry-sepolia.log
-```
-
-```bash
-export ORACLE_REGISTRY_ADDRESS="$(grep -Eo 'OracleRegistry deployed to 0x[0-9a-fA-F]{40}' /tmp/oracle-registry-sepolia.log | tail -n 1 | awk '{print $4}')"
-echo "ORACLE_REGISTRY_ADDRESS=$ORACLE_REGISTRY_ADDRESS"
-```
-
-### 3) Deploy `OracleRegistryReceiver` and allowlist it
-
-```bash
-export RECEIVER_TRUSTED_CALLER=0x0000000000000000000000000000000000000000
-export ALLOWLIST_RECEIVER=true
-
-forge script script/DeployOracleRegistryReceiverTestnet.s.sol:DeployOracleRegistryReceiverTestnet \
-  --rpc-url "$TESTNET_RPC_URL" \
-  --broadcast | tee /tmp/oracle-receiver-sepolia.log
-```
-
-```bash
-export ORACLE_REGISTRY_RECEIVER="$(grep -Eo 'OracleRegistryReceiver deployed to 0x[0-9a-fA-F]{40}' /tmp/oracle-receiver-sepolia.log | tail -n 1 | awk '{print $4}')"
-echo "ORACLE_REGISTRY_RECEIVER=$ORACLE_REGISTRY_RECEIVER"
-```
-
-### 4) Verify receiver reporter access
-
-```bash
-cast call "$ORACLE_REGISTRY_ADDRESS" "isReporter(address)(bool)" "$ORACLE_REGISTRY_RECEIVER" --rpc-url "$TESTNET_RPC_URL"
-```
-
-If result is `false`, allowlist manually:
-
-```bash
-cast send "$ORACLE_REGISTRY_ADDRESS" "setReporter(address,bool)" "$ORACLE_REGISTRY_RECEIVER" true \
-  --rpc-url "$TESTNET_RPC_URL" \
-  --private-key "$ORACLE_REGISTRY_OWNER_PRIVATE_KEY"
-```
-
-### 5) Configure production workflow target(s)
-
-Update `cre/oracle-hygiene-scan/config.production.json`:
-
-- set `evm.registryAddress` to `$ORACLE_REGISTRY_ADDRESS`
-- set `evm.reportReceiverAddress` to `$ORACLE_REGISTRY_RECEIVER`
-- set `targets` to real Sepolia protocol address(es) for the demo
-- keep `chainId` as `11155111`
-
-Example target shape:
-
-```json
-{
-  "chainId": 11155111,
-  "protocolAddress": "0xYOUR_SEPOLIA_PROTOCOL",
-  "label": "sepolia-demo-target",
-  "adapter": {
-    "type": "abi-getter"
-  }
-}
-```
-
-### 5.1) Optional: enable GitHub incident issues for NON_COMPLIANT events
-
-Provide either env vars or CRE secrets before running the workflow:
-
-```bash
-export ORACLE_HYGIENE_GITHUB_ENABLED=true
-export ORACLE_HYGIENE_GITHUB_REPO="owner/repo"
-export ORACLE_HYGIENE_GITHUB_TOKEN="ghp_xxx"
-export ORACLE_HYGIENE_GITHUB_LABELS="incident,oracle-hygiene"
-export ORACLE_HYGIENE_GITHUB_ASSIGNEE="github-login"
-```
-
-Secret-based token (recommended for hosted runs):
-
-```yaml
-secretsNames:
-  ORACLE_HYGIENE_GITHUB_TOKEN:
-    - ghp_xxx
-```
-
-With secret token:
-
-```bash
-export ORACLE_HYGIENE_GITHUB_ENABLED=true
-export ORACLE_HYGIENE_GITHUB_REPO="owner/repo"
-export ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_ID="ORACLE_HYGIENE_GITHUB_TOKEN"
-export ORACLE_HYGIENE_GITHUB_TOKEN_SECRET_NAMESPACE="secretsNames"
-```
-
-For protocol-specific repositories, configure `notifications.github.routes[]` in
-`cre/oracle-hygiene-scan/config.production.json` with per-`protocolAddress` overrides.
-
-### 6) Run CRE once and capture tx hashes
+### 4) Run one production CRE tick
 
 ```bash
 cre -R ./cre -e ./cre/.env -T production-settings workflow simulate ./cre/oracle-hygiene-scan \
@@ -227,36 +142,38 @@ cre -R ./cre -e ./cre/.env -T production-settings workflow simulate ./cre/oracle
   --trigger-index 0 | tee /tmp/oracle-hygiene-sepolia.log
 ```
 
+Extract tx hashes:
+
 ```bash
 grep -Eo 'txHash=0x[0-9a-fA-F]{64}' /tmp/oracle-hygiene-sepolia.log | sed 's/txHash=//' | sort -u
 ```
 
-### 7) Build dashboard share link
+## Dashboard
 
-Set dashboard env in `apps/dashboard/.env.local`:
-
-- `NEXT_PUBLIC_SEPOLIA_RPC_URL=$TESTNET_RPC_URL`
-- `NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY=$ORACLE_REGISTRY_ADDRESS`
-
-Then run dashboard:
+Set `apps/dashboard/.env.local` and run:
 
 ```bash
 cd apps/dashboard
+cp .env.example .env.local
 npm install
 npm run dev
 ```
 
-Prefilled share-link format:
+For Sepolia, set:
 
-```bash
-export DEMO_PROTOCOL=0xYOUR_SEPOLIA_PROTOCOL
-echo "http://localhost:3000/?network=sepolia&protocol=$DEMO_PROTOCOL"
-```
+- `NEXT_PUBLIC_SEPOLIA_RPC_URL`
+- `NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY`
+- recommended: `NEXT_PUBLIC_SEPOLIA_START_BLOCK`
 
-## Troubleshooting Checklist
+Share links:
 
-- `No submission tx hashes found`: ensure `CRE_ETH_PRIVATE_KEY` is set and valid (64 hex chars, no `0x`) in `cre/.env`.
-- `Missing ... in apps/dashboard/.env.local`: set required local/Sepolia RPC and registry env vars.
-- Dashboard loads but no rows: confirm you loaded reports for the same protocol address used in workflow `targets`.
-- Receiver not writing reports: confirm `isReporter(receiver)` returns `true` in `OracleRegistry`.
-- Local run cannot find RPC: ensure Anvil is running at `http://127.0.0.1:8545` or use the default script startup path.
+- local: `http://localhost:3000/?network=local&protocol=0x...`
+- sepolia: `http://localhost:3000/?network=sepolia&protocol=0x...`
+
+## Troubleshooting
+
+- `No report tx hashes found`: verify `CRE_ETH_PRIVATE_KEY` in `cre/.env` is valid (64 hex chars, no `0x`).
+- Receiver not writing: verify `isReporter(receiver)` on `OracleRegistry` returns `true`.
+- Missing dashboard env vars: check `apps/dashboard/.env.local` keys for selected network.
+- Dashboard empty: confirm protocol address matches workflow target and query network.
+- Sepolia script reports target parsing/config errors: inspect `deployments/sepolia-demo-targets.env` and `deployments/sepolia-handoff.env`.
