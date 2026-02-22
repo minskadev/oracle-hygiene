@@ -64,4 +64,23 @@ contract OracleRegistryReceiverTest is Test {
         );
         receiver.onReport("", reportData);
     }
+
+    function testOnReportRevertsForShortPayload() public {
+        vm.prank(trustedCaller);
+        vm.expectRevert(abi.encodeWithSelector(OracleRegistryReceiver.InvalidReportPayloadLength.selector, 3));
+        receiver.onReport("", hex"010203");
+    }
+
+    function testOnReportRevertsForUnsupportedSelector() public {
+        bytes memory reportData = abi.encodeWithSelector(bytes4(keccak256("setReporter(address,bool)")), protocol, true);
+
+        vm.prank(trustedCaller);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                OracleRegistryReceiver.UnsupportedReportSelector.selector,
+                bytes4(keccak256("setReporter(address,bool)"))
+            )
+        );
+        receiver.onReport("", reportData);
+    }
 }
