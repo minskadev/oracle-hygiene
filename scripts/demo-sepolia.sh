@@ -159,10 +159,22 @@ load_env_file_defaults() {
     fi
   done < "${file}"
 
+  local source_file="${file}"
+  local normalized_tmp=""
+  if grep -q $'\r' "${file}" 2>/dev/null; then
+    normalized_tmp="$(mktemp /tmp/oracle-hygiene-env.XXXXXX)"
+    tr -d '\r' < "${file}" > "${normalized_tmp}"
+    source_file="${normalized_tmp}"
+  fi
+
   # shellcheck disable=SC1090
   set -a
-  source "${file}"
+  source "${source_file}"
   set +a
+
+  if [[ -n "${normalized_tmp}" ]]; then
+    rm -f "${normalized_tmp}" || true
+  fi
 
   for key in "${!preserved_values[@]}"; do
     export "${key}=${preserved_values[${key}]}"
