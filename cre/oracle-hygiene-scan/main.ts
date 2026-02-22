@@ -186,6 +186,14 @@ const toErrorMessage = (error: unknown): string => {
 	return String(error)
 }
 
+const isCallLimitReason = (reason: string | undefined): boolean => {
+	if (!reason) {
+		return false
+	}
+
+	return reason.toLowerCase().includes('calllimit')
+}
+
 const nowUnixSeconds = (): bigint => BigInt(Math.floor(Date.now() / 1000))
 
 const toBigIntValue = (value: unknown): bigint | undefined => {
@@ -538,35 +546,41 @@ const onCronTrigger = async (runtime: Runtime<Config>, payload: CronPayload): Pr
 			stats.discoveredCandidates += 1
 		}
 
-		if (shouldVerifyCandidate) {
-			const verification = await isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress)
-			if (!verification.ok) {
-				if (stats) {
-					stats.skippedNonFeeds += 1
+			if (shouldVerifyCandidate) {
+				const verification = await isChainlinkAggregator(verifierClient, discoveredFeed.feedAddress)
+				if (!verification.ok) {
+					if (isCallLimitReason(verification.reason)) {
+						runtime.log(
+							`feedVerification degraded protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason}; continuing without freshnessObservation`,
+						)
+					} else {
+						if (stats) {
+							stats.skippedNonFeeds += 1
+						}
+
+						runtime.log(
+							`feedVerification skipped protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason || 'unknown'}`,
+						)
+						continue
+					}
+				} else {
+					if (stats) {
+						stats.verifiedFeeds += 1
+					}
+
+					runtime.log(
+						`feedVerification passed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} result=aggregatorV3`,
+					)
+					freshnessObservation = {
+						updatedAtSeconds: verification.latestRoundData.updatedAt,
+						observedAtSeconds,
+					}
 				}
-
+			} else {
 				runtime.log(
-					`feedVerification skipped protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=${verification.reason || 'unknown'}`,
+					`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false targetIndex=${discoveredFeed.targetIndex}`,
 				)
-				continue
 			}
-
-			runtime.log(
-				`feedVerification passed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} result=aggregatorV3`,
-			)
-			freshnessObservation = {
-				updatedAtSeconds: verification.latestRoundData.updatedAt,
-				observedAtSeconds,
-			}
-		} else {
-			runtime.log(
-				`feedVerification bypassed protocolAddress=${discoveredFeed.protocolAddress} candidateAddress=${discoveredFeed.feedAddress} reason=verifyFeeds=false targetIndex=${discoveredFeed.targetIndex}`,
-			)
-		}
-
-		if (stats) {
-			stats.verifiedFeeds += 1
-		}
 
 		const httpStatusResult = await getFeedStatusFromHttp(
 			discoveredFeed.chainId,
