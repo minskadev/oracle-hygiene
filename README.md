@@ -38,22 +38,10 @@ git submodule update --init --recursive
 Run the full local demo from a clean clone:
 
 ```bash
-./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
-```
-
-Headless/CI-friendly run (skip dashboard startup):
-
-```bash
-DEMO_START_DASHBOARD=false ./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
+./scripts/demo-local.sh
 ```
 
 The script deploys the local stack, runs CRE scan/reporting, optionally replays incident-trigger handling, optionally applies heartbeat remediation, and prints a stable proof block.
-
-Extract proof lines only:
-
-```bash
-grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWARDER|STALE_HEARTBEAT_FEED|HEALTHY_HEARTBEAT_FEED|DEPRECATED_FEED|HEARTBEAT_SECONDS_BASE=|HEARTBEAT_SECONDS_EFFECTIVE=|CHAIN_TIME_DRIFT_SECONDS=|HEARTBEAT_OK_COUNT=|HEARTBEAT_EXCEEDED_COUNT=|DEPRECATED_FEED_COUNT=|HEALTHY_FEED_SYNC_TX_HASH=|PHASE1_COMPLIANT_COUNT=|PHASE1_NON_COMPLIANT_COUNT=|REMEDIATION_REPLAY=|REMEDIATION_TX_HASH=|PHASE2_COMPLIANT_COUNT=|PHASE2_NON_COMPLIANT_COUNT=|HEARTBEAT_OK_COUNT_AFTER=|HEARTBEAT_EXCEEDED_COUNT_AFTER=|DEPRECATED_FEED_COUNT_AFTER=|REMEDIATION_STATUS_DELTA=|TX_HASH=|INCIDENT_TRIGGER_EXECUTED=|INCIDENT_TRIGGER_TX_HASH=|INCIDENT_TRIGGER_EVENT_INDEX=|INCIDENT_TRIGGER_RESULT=|DASHBOARD_URL=|DASHBOARD_SHARE_LINK=|CHECKED_BLOCKS=)' /tmp/oracle-hygiene-demo-local.log
-```
 
 ## Sepolia Quickstart
 
