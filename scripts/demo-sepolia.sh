@@ -108,6 +108,24 @@ require_cmd() {
   fi
 }
 
+dashboard_next_bin_exists() {
+  [[ -x "${DASHBOARD_DIR}/node_modules/.bin/next" ]]
+}
+
+ensure_dashboard_dependencies() {
+  if dashboard_next_bin_exists; then
+    return 0
+  fi
+
+  log "Installing dashboard dependencies in ${DASHBOARD_DIR}."
+  (cd "${DASHBOARD_DIR}" && bun install)
+
+  if ! dashboard_next_bin_exists; then
+    echo "Dashboard dependency install finished, but next binary is still missing at ${DASHBOARD_DIR}/node_modules/.bin/next." >&2
+    exit 1
+  fi
+}
+
 require_env() {
   local name="$1"
   if [[ -z "${!name:-}" ]]; then
@@ -909,7 +927,7 @@ require_cmd cast
 require_cmd forge
 require_cmd cre
 if is_truthy "$DEMO_START_DASHBOARD"; then
-  require_cmd npm
+  require_cmd bun
 fi
 
 load_env_file_defaults "$ENV_FILE"
@@ -938,6 +956,10 @@ if is_truthy "$DEMO_RUN_CRE"; then
   append_env_var_if_set "$CRE_RUNTIME_ENV_FILE" "GITHUB_TOKEN"
   if [[ -z "${ORACLE_HYGIENE_GITHUB_TOKEN:-}" && -n "${GITHUB_TOKEN:-}" ]]; then
     upsert_env_var "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN" "$GITHUB_TOKEN"
+  fi
+  if [[ -z "${ORACLE_HYGIENE_GITHUB_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]; then
+    # CRE resolves secrets before runtime; keep demo execution runnable without requiring a real GitHub token.
+    upsert_env_var "$CRE_RUNTIME_ENV_FILE" "ORACLE_HYGIENE_GITHUB_TOKEN" "demo-placeholder-token"
   fi
 
   # Ensure workflow code that reads process.env can resolve GitHub notifier settings.
@@ -1314,10 +1336,7 @@ if is_truthy "$DEMO_START_DASHBOARD"; then
   fi
 
   if [[ "${SHOULD_START_DASHBOARD}" -eq 1 ]]; then
-    if [[ ! -d "${DASHBOARD_DIR}/node_modules" ]]; then
-      log "Installing dashboard dependencies in ${DASHBOARD_DIR}."
-      (cd "${DASHBOARD_DIR}" && npm install)
-    fi
+    ensure_dashboard_dependencies
 
     log "Starting dashboard at ${DASHBOARD_URL}."
     (
@@ -1325,7 +1344,7 @@ if is_truthy "$DEMO_START_DASHBOARD"; then
       NEXT_PUBLIC_SEPOLIA_RPC_URL="${TESTNET_RPC_URL}" \
       NEXT_PUBLIC_SEPOLIA_ORACLE_REGISTRY="${ORACLE_REGISTRY_ADDRESS}" \
       NEXT_PUBLIC_SEPOLIA_START_BLOCK="${SEPOLIA_START_BLOCK_EFFECTIVE}" \
-      npm run dev -- --hostname "${DASHBOARD_HOST}" --port "${DASHBOARD_PORT}"
+      bun run dev -- --hostname "${DASHBOARD_HOST}" --port "${DASHBOARD_PORT}"
     ) >"${DASHBOARD_LOG_FILE}" 2>&1 &
     DASHBOARD_PID="$!"
 

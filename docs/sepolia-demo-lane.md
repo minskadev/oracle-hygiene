@@ -53,8 +53,13 @@ This writes `deployments/sepolia-demo-targets.env` with:
 ## Prerequisites
 
 - funded Sepolia deployer key
-- `forge`, `cast`, `cre`, `npm`
+- `forge`, `cast`, `cre`, `bun`
 - `cre/.env` with `CRE_ETH_PRIVATE_KEY` (64 hex chars, no `0x`)
+- submodules initialized and CRE workflow deps installed:
+  ```bash
+  git submodule update --init --recursive
+  (cd cre/oracle-hygiene-scan && bun install)
+  ```
 
 ## 1) Export environment
 
@@ -184,8 +189,8 @@ Run dashboard:
 
 ```bash
 cd apps/dashboard
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Share link:

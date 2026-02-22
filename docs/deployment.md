@@ -10,7 +10,7 @@ Required tools:
 - `cast`
 - `anvil`
 - `cre`
-- `npm`
+- `bun`
 - `node`
 
 Bootstrap env files:
@@ -18,6 +18,13 @@ Bootstrap env files:
 ```bash
 cp .env.example .env
 cp cre/.env.example cre/.env
+```
+
+Initialize submodules and install CRE workflow dependencies:
+
+```bash
+git submodule update --init --recursive
+(cd cre/oracle-hygiene-scan && bun install)
 ```
 
 Load shared variables:
@@ -155,8 +162,8 @@ Set `apps/dashboard/.env.local` and run:
 ```bash
 cd apps/dashboard
 cp .env.example .env.local
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 For Sepolia, set:
@@ -172,6 +179,22 @@ Share links:
 
 ## Troubleshooting
 
+- `/usr/bin/env: 'bash\r': No such file or directory`: scripts were checked out with CRLF line endings. Re-normalize and rerun:
+  ```bash
+  perl -pi -e 's/\r$//' scripts/*.sh README.md docs/*.md
+  ```
+- `Source "forge-std/Script.sol" not found`: initialize submodules:
+  ```bash
+  git submodule update --init --recursive
+  ```
+- `error: Script not found "cre-compile"`: install workflow dependencies:
+  ```bash
+  (cd cre/oracle-hygiene-scan && bun install)
+  ```
+- `sh: 1: next: not found` while starting dashboard: reinstall dashboard dependencies:
+  ```bash
+  (cd apps/dashboard && bun install)
+  ```
 - `No report tx hashes found`: verify `CRE_ETH_PRIVATE_KEY` in `cre/.env` is valid (64 hex chars, no `0x`).
 - Receiver not writing: verify `isReporter(receiver)` on `OracleRegistry` returns `true`.
 - Missing dashboard env vars: check `apps/dashboard/.env.local` keys for selected network.

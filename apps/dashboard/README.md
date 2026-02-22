@@ -21,8 +21,8 @@ Set:
 Then run:
 
 ```bash
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Open `http://localhost:3000` and load reports for a protocol address.

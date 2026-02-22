@@ -12,10 +12,39 @@ Findings are written through `OracleRegistryReceiver` into `OracleRegistry` as `
 
 ## Local Quickstart
 
+Prerequisites (`PATH`):
+
+- `forge`
+- `cast`
+- `anvil`
+- `cre`
+- `bun`
+- `node`
+
+Bootstrap env files:
+
+```bash
+cp .env.example .env
+cp cre/.env.example cre/.env
+```
+
+Install repo/workflow dependencies from a clean clone:
+
+```bash
+git submodule update --init --recursive
+(cd cre/oracle-hygiene-scan && bun install)
+```
+
 Run the full local demo from a clean clone:
 
 ```bash
 ./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
+```
+
+Headless/CI-friendly run (skip dashboard startup):
+
+```bash
+DEMO_START_DASHBOARD=false ./scripts/demo-local.sh | tee /tmp/oracle-hygiene-demo-local.log
 ```
 
 The script deploys the local stack, runs CRE scan/reporting, optionally replays incident-trigger handling, optionally applies heartbeat remediation, and prints a stable proof block.
@@ -27,6 +56,13 @@ grep -E '^(DEMO_PROTOCOL|ORACLE_REGISTRY|ORACLE_REGISTRY_RECEIVER|MOCK_CRE_FORWA
 ```
 
 ## Sepolia Quickstart
+
+Ensure `.env` and `cre/.env` are populated, including:
+
+- `TESTNET_RPC_URL`
+- `TESTNET_PRIVATE_KEY`
+- `ORACLE_REGISTRY_OWNER_PRIVATE_KEY` (if owner differs from deployer)
+- `CRE_ETH_PRIVATE_KEY` in `cre/.env` (64 hex chars, no `0x`)
 
 Run end-to-end Sepolia deploy + config sync + CRE execution + optional remediation replay:
 
@@ -47,8 +83,8 @@ Useful toggles:
 ```bash
 cd apps/dashboard
 cp .env.example .env.local
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Share-link format:
@@ -73,3 +109,22 @@ Share-link format:
 - `docs/context.md`: implementation scope and capabilities.
 - `cre/oracle-hygiene-scan/README.md`: CRE workflow config and behavior.
 - `deployments/README.md`: generated deployment artifact files.
+
+## Troubleshooting
+
+- `/usr/bin/env: 'bash\\r': No such file or directory`: your checkout has CRLF line endings in shell scripts. Re-normalize and rerun:
+  ```bash
+  perl -pi -e 's/\r$//' scripts/*.sh README.md docs/*.md
+  ```
+- `Source "forge-std/Script.sol" not found`: initialize submodules:
+  ```bash
+  git submodule update --init --recursive
+  ```
+- `error: Script not found "cre-compile"`: install workflow deps:
+  ```bash
+  (cd cre/oracle-hygiene-scan && bun install)
+  ```
+- `sh: 1: next: not found` while starting dashboard: reinstall dashboard deps:
+  ```bash
+  (cd apps/dashboard && bun install)
+  ```
